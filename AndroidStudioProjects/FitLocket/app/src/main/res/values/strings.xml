@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">FitLocket</string>
+    <string name="widget_description">Xem nhanh bước chân, nước uống và cân nặng</string>
+    <string name="widget_description_small">Xem nhanh bước chân và cân nặng - kích thước nhỏ</string>
+    <string name="widget_description_large">Xem đầy đủ bước chân, nước, cân nặng và calo</string>
+    <string name="widget_description_green">Chủ đề xanh lá - bước chân, nước uống và cân nặng</string>
+    <string name="widget_description_purple">Chủ đề tím - bước chân, nước uống và cân nặng</string>
+    <string name="widget_description_orange">Chủ đề cam - bước chân, nước uống và cân nặng</string>
+</resources>

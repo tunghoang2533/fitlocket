@@ -1,0 +1,165 @@
+package com.example.fitlocket.data.database
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.fitlocket.data.dao.FitDao
+import com.example.fitlocket.data.model.*
+
+@Database(entities = [User::class, WeightMetric::class, MediaPost::class, ChatSession::class, WorkoutSession::class, WaterEntry::class, WeightGoal::class], version = 9, exportSchema = false)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun fitDao(): FitDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: AppDatabase? = null
+
+        // Migration 1->2: thêm cột gender vào bảng user_table
+        // (dùng cho công thức BIA). Giá trị mặc định "NAM".
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE user_table ADD COLUMN gender TEXT NOT NULL DEFAULT 'NAM'")
+            }
+        }
+
+        // Migration 2->3: đổi kiểu cột visceralFat từ INTEGER sang REAL
+        // (do Entities.WeightMetric.visceralFat đổi từ Int sang Double)
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS weight_metrics_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        userId INTEGER NOT NULL,
+                        weight REAL NOT NULL,
+                        bmi REAL NOT NULL,
+                        fatPercentage REAL NOT NULL,
+                        fatMass REAL NOT NULL,
+                        skeletalMusclePercentage REAL NOT NULL,
+                        skeletalMuscleMass REAL NOT NULL,
+                        musclePercentage REAL NOT NULL,
+                        muscleMass REAL NOT NULL,
+                        waterPercentage REAL NOT NULL,
+                        waterMass REAL NOT NULL,
+                        visceralFat REAL NOT NULL,
+                        boneMass REAL NOT NULL,
+                        bmr REAL NOT NULL,
+                        proteinPercentage REAL NOT NULL,
+                        obesityPercentage REAL NOT NULL,
+                        metabolicAge INTEGER NOT NULL,
+                        lbm REAL NOT NULL,
+                        timestamp INTEGER NOT NULL
+                    )
+                """)
+                db.execSQL("INSERT INTO weight_metrics_new SELECT * FROM weight_metrics")
+                db.execSQL("DROP TABLE weight_metrics")
+                db.execSQL("ALTER TABLE weight_metrics_new RENAME TO weight_metrics")
+            }
+        }
+
+        // Migration 3->4: Thêm cột cho multi-user
+        // - user_table: thêm avatar TEXT, lastWeight REAL
+        // - media_posts: thêm userId INTEGER (mặc định 0 cho bài viết cũ)
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE user_table ADD COLUMN avatar TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE user_table ADD COLUMN lastWeight REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE media_posts ADD COLUMN userId INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        // Migration 4->5: Thêm bảng chat_sessions cho lịch sử AI tư vấn
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS chat_sessions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        messagesJson TEXT NOT NULL,
+                        userId INTEGER NOT NULL DEFAULT 0,
+                        createdAt INTEGER NOT NULL
+                    )
+                """)
+            }
+        }
+
+        // Migration 5->6: Thêm cột số đo vòng (cổ, eo, hông) cho US Navy formula
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE user_table ADD COLUMN neckCircumference REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE user_table ADD COLUMN waistCircumference REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE user_table ADD COLUMN hipCircumference REAL DEFAULT NULL")
+            }
+        }
+
+        // Migration 6->7: Thêm bảng workout_sessions + cột XP/workoutCount cho user
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE user_table ADD COLUMN xpPoints INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE user_table ADD COLUMN workoutCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS workout_sessions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        userId INTEGER NOT NULL,
+                        title TEXT NOT NULL,
+                        totalExercises INTEGER NOT NULL DEFAULT 0,
+                        completedExercises INTEGER NOT NULL DEFAULT 0,
+                        xpEarned INTEGER NOT NULL DEFAULT 0,
+                        durationSeconds INTEGER NOT NULL DEFAULT 0,
+                        timestamp INTEGER NOT NULL
+                    )
+                """)
+            }
+        }
+
+        // Migration 7->8: Thêm bảng water_entries + weight_goals
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS water_entries (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        userId INTEGER NOT NULL,
+                        amountMl INTEGER NOT NULL,
+                        timestamp INTEGER NOT NULL
+                    )
+                """)
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS weight_goals (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        userId INTEGER NOT NULL,
+                        targetWeight REAL NOT NULL,
+                        startWeight REAL NOT NULL,
+                        startDate INTEGER NOT NULL,
+                        targetDate INTEGER,
+                        note TEXT NOT NULL DEFAULT '',
+                        isActive INTEGER NOT NULL DEFAULT 1
+                    )
+                """                )
+            }
+        }
+
+        // Migration 8->9: Thêm mục tiêu cá nhân (dailyStepGoal, dailyWaterGoalMl)
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE user_table ADD COLUMN dailyStepGoal INTEGER NOT NULL DEFAULT 10000")
+                db.execSQL("ALTER TABLE user_table ADD COLUMN dailyWaterGoalMl INTEGER NOT NULL DEFAULT 2000")
+            }
+        }
+
+        fun getDatabase(context: Context): AppDatabase {
+            return INSTANCE ?: synchronized(this) {
+                val instance = Room.databaseBuilder(
+                    context.applicationContext,
+                    AppDatabase::class.java,
+                    "fit_locket_db"
+                )
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                    .build()
+                INSTANCE = instance
+                instance
+            }
+        }
+    }
+}

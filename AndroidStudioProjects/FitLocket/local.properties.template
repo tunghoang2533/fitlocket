@@ -1,0 +1,22 @@
+# =============================================================================
+#  FitLocket - Local Configuration Template
+# =============================================================================
+# 
+# Sao chép file này thành local.properties và điền các giá trị API key.
+# local.properties đã được .gitignore bỏ qua, sẽ không bị commit lên Git.
+#
+#   cp local.properties.template local.properties
+#
+# Hoặc set biến môi trường tương ứng.
+# =============================================================================
+
+# ─── Groq AI API Key ───────────────────────────────────────────────────────
+# Đăng ký tại: https://console.groq.com
+# Dùng để chạy FitBot AI (tư vấn sức khỏe, tạo bài tập)
+GROQ_API_KEY=gsk_your_api_key_here
+
+# ─── (Tuỳ chọn) API URL & Model ──────────────────────────────────────────
+# Mặc định dùng Groq với llama-3.3-70b-versatile
+# Có thể đổi sang OpenAI, xAI, hoặc model khác
+# GROQ_API_URL=https://api.groq.com/openai/v1/chat/completions
+# GROQ_MODEL=llama-3.3-70b-versatile

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- FitLocket Brand Colors -->
+    <color name="fitlocket_primary">#FF0288D1</color>
+    <color name="fitlocket_primary_dark">#FF01579B</color>
+    <color name="fitlocket_secondary">#FFFF9800</color>
+    <color name="fitlocket_tertiary">#FF00BCD4</color>
+
+    <!-- Light Theme -->
+    <color name="light_background">#FFF5F5F5</color>
+    <color name="light_surface">#FFFFFFFF</color>
+    <color name="light_on_background">#FF1A1A1A</color>
+    <color name="light_on_surface">#FF1A1A1A</color>
+    <color name="light_on_surface_variant">#FF666666</color>
+    <color name="light_outline">#FFE0E0E0</color>
+    <color name="light_nav_bar">#FFF1F8E9</color>
+
+    <!-- Dark Theme -->
+    <color name="dark_background">#FF0D0D0D</color>
+    <color name="dark_surface">#FF1A1A1A</color>
+    <color name="dark_surface_variant">#FF252525</color>
+    <color name="dark_on_background">#FFFFFFFF</color>
+    <color name="dark_on_surface">#FFE0E0E0</color>
+    <color name="dark_on_surface_variant">#FF9E9E9E</color>
+    <color name="dark_outline">#FF333333</color>
+
+    <!-- Status -->
+    <color name="success_green">#FF00E676</color>
+    <color name="error_red">#FFF44336</color>
+    <color name="warning_amber">#FFFFC107</color>
+
+    <!-- Theme Container Colors -->
+    <color name="primary_container_light">#FFE3F2FD</color>
+    <color name="primary_container_dark">#FF0288D1</color>
+
+    <!-- Base -->
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>
