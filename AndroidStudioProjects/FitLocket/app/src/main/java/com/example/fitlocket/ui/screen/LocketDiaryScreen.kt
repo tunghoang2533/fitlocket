@@ -638,15 +638,25 @@ fun CameraViewContent(viewModel: LocketViewModel, onDone: () -> Unit) {
     // Dùng DisposableEffect để tự động unbind camera khi composable bị dispose
     // (tránh leak camera resource khi ModalBottomSheet đóng/mở lại)
     DisposableEffect(cameraSelector) {
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         var cameraProvider: ProcessCameraProvider? = null
-        try {
-            cameraProvider = ProcessCameraProvider.getInstance(context).get()
-            val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
-            cameraProvider.unbindAll()
-            cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview, imageCapture)
-        } catch (_: Exception) { }
+        var isDisposed = false
+        cameraProviderFuture.addListener({
+            if (!isDisposed) {
+                try {
+                    val provider = cameraProviderFuture.get()
+                    cameraProvider = provider
+                    val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                    provider.unbindAll()
+                    provider.bindToLifecycle(lifecycleOwner, cameraSelector, preview, imageCapture)
+                } catch (e: Exception) {
+                    Log.e("LocketDiaryScreen", "Failed to bind camera lifecycle", e)
+                }
+            }
+        }, ContextCompat.getMainExecutor(context))
 
         onDispose {
+            isDisposed = true
             cameraProvider?.unbindAll()
         }
     }

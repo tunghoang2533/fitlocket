@@ -245,7 +245,9 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            android.util.Log.e("AiViewModel", "Error parsing chat messages json", e)
+        }
         return list
     }
 

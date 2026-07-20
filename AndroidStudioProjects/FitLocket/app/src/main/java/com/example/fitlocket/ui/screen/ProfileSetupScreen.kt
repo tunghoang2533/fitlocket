@@ -76,8 +76,9 @@ fun ProfileSetupScreen(
         }
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        if (success && cameraUri != null) {
-            avatarPath = saveAvatarToStorage(context, cameraUri!!)
+        val uri = cameraUri
+        if (success && uri != null) {
+            avatarPath = saveAvatarToStorage(context, uri)
         }
     }
 
@@ -292,15 +293,18 @@ fun ProfileSetupScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (avatarPath != null) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(File(avatarPath!!))
-                                            .crossfade(true)
-                                            .build(),
-                                        contentDescription = "Avatar",
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
+                                    val path = avatarPath
+                                    if (path != null) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context)
+                                                .data(File(path))
+                                                .crossfade(true)
+                                                .build(),
+                                            contentDescription = "Avatar",
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
                                 } else {
                                     Text(
                                         text = "?",
@@ -558,6 +562,6 @@ private fun saveAvatarToStorage(context: Context, sourceUri: Uri): String {
     context.contentResolver.openInputStream(sourceUri)?.use { input ->
         FileOutputStream(destFile).use { output -> input.copyTo(output) }
     }
-    try { context.contentResolver.delete(sourceUri, null, null) } catch (_: Exception) { }
+    try { context.contentResolver.delete(sourceUri, null, null) } catch (e: Exception) { android.util.Log.e("ProfileSetupScreen", "Failed to delete source Uri", e) }
     return destFile.absolutePath
 }

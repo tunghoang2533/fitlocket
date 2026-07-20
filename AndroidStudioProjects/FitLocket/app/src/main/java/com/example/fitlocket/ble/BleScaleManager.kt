@@ -352,11 +352,12 @@ class BleScaleManager(private val context: Context) {
                         Log.d("BleScaleManager", "Collection: w=$w kg, max=$maxWeightSeen kg (${elapsed}ms)")
                     } else {
                         // PHA CHỐT
+                        val trackedWeight = lockTrackedWeight
                         if (stableCount == 0) {
                             lockTrackedWeight = maxWeightSeen
                             stableCount = 1
                             Log.d("BleScaleManager", "Stability start: ref=$maxWeightSeen kg, current=$w kg")
-                        } else if (kotlin.math.abs(w - lockTrackedWeight!!) <= 0.1) {
+                        } else if (trackedWeight != null && kotlin.math.abs(w - trackedWeight) <= 0.1) {
                             stableCount++
                             Log.d("BleScaleManager", "Stable #$stableCount: $w kg (ref=$lockTrackedWeight)")
 
@@ -734,7 +735,9 @@ class BleScaleManager(private val context: Context) {
         if (_isScanning.value) {
             try {
                 scanner?.stopScan(scanCallback)
-            } catch (_: Exception) { }
+            } catch (e: Exception) {
+                Log.e("BleScaleManager", "Lỗi khi stopScan", e)
+            }
             _isScanning.value = false
             Log.d("BleScaleManager", "Đã tạm dừng quét (app xuống background).")
         }

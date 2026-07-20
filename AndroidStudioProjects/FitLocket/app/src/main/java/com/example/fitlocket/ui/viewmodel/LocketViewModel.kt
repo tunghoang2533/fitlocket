@@ -100,7 +100,8 @@ class LocketViewModel(application: Application) : AndroidViewModel(application) 
                 app.contentResolver.openInputStream(uri)?.use { input ->
                     java.io.FileOutputStream(destFile).use { output -> input.copyTo(output) }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.e("LocketViewModel", "Failed to copy image to local storage", e)
                 // Fallback: dùng URI gốc nếu copy thất bại
                 destFile.delete()
             }
@@ -111,7 +112,9 @@ class LocketViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
                 storage = com.google.firebase.storage.FirebaseStorage.getInstance()
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                android.util.Log.e("LocketViewModel", "Firebase not initialized", e)
+            }
 
             if (user != null && storage != null && destFile.exists()) {
                 val storageRef = storage.reference

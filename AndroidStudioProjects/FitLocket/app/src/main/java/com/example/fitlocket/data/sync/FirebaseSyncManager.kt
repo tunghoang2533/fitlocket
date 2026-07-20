@@ -28,7 +28,9 @@ class FirebaseSyncManager(
                         syncUserData(uid)
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                android.util.Log.e("FirebaseSync", "Lỗi startSync: ${e.message}", e)
+            }
         }
     }
 

@@ -122,13 +122,15 @@ object BodyCompositionCalculator {
 
         // 2. Body Fat % - ưu tiên US Navy nếu có số đo vòng, fallback CUN-BAE + Asian
         val fatPercentage: Double
-        val useNavy = neckCm != null && waistCm != null && heightCm > 0 &&
+        val localNeck = neckCm
+        val localWaist = waistCm
+        val useNavy = localNeck != null && localWaist != null && heightCm > 0 &&
                 (isMale || hipCm != null)
 
-        if (useNavy) {
+        if (localNeck != null && localWaist != null && useNavy) {
             fatPercentage = calcNavyFatPercentage(
                 weight, heightCm, age, isMale,
-                neckCm!!, waistCm!!, hipCm
+                localNeck, localWaist, hipCm
             )
         } else {
             // CUN-BAE + Asian correction

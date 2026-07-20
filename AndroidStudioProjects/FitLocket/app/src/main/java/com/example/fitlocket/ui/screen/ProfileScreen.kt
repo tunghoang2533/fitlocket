@@ -129,8 +129,9 @@ fun ProfileScreen(
         uri?.let { avatarPath = saveAvatarToStorage(context, it) }
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        if (success && cameraUri != null) {
-            avatarPath = saveAvatarToStorage(context, cameraUri!!)
+        val uri = cameraUri
+        if (success && uri != null) {
+            avatarPath = saveAvatarToStorage(context, uri)
         }
     }
 
@@ -294,9 +295,10 @@ fun ProfileScreen(
                     onClick = {
                         val auth = try { FirebaseAuth.getInstance() } catch(_: Exception) { null }
                         val firebaseUser = auth?.currentUser
-                        if (firebaseUser != null && passwordInput.isNotBlank()) {
+                        val email = firebaseUser?.email
+                        if (firebaseUser != null && email != null && passwordInput.isNotBlank()) {
                             isDeletingAccount = true
-                            val credential = EmailAuthProvider.getCredential(firebaseUser.email!!, passwordInput)
+                            val credential = EmailAuthProvider.getCredential(email, passwordInput)
                             // 1. Re-authenticate
                             firebaseUser.reauthenticate(credential)
                                 .addOnCompleteListener { reauthTask ->
@@ -864,7 +866,7 @@ private fun WorkoutHeatmapScreen(
     val currentStreak = remember(workoutDayCount, today) {
         var streak = 0
         var day = today
-        while (workoutDayCount[day] != null && workoutDayCount[day]!! > 0) {
+        while ((workoutDayCount[day] ?: 0) > 0) {
             streak++
             day = day.minusDays(1)
         }
@@ -1660,8 +1662,9 @@ private fun EditInfoScreen(
         }
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        if (success && cameraUri != null) {
-            val path = saveAvatarToStorage(context, cameraUri!!)
+        val uri = cameraUri
+        if (success && uri != null) {
+            val path = saveAvatarToStorage(context, uri)
             onAvatarPathChange(path)
             currentAvatarPath = path
         }
@@ -2380,7 +2383,7 @@ private fun saveAvatarToStorage(context: Context, sourceUri: Uri): String {
     context.contentResolver.openInputStream(sourceUri)?.use { input ->
         FileOutputStream(destFile).use { output -> input.copyTo(output) }
     }
-    try { context.contentResolver.delete(sourceUri, null, null) } catch (_: Exception) { }
+    try { context.contentResolver.delete(sourceUri, null, null) } catch (e: Exception) { android.util.Log.e("ProfileScreen", "Failed to delete source Uri", e) }
     return destFile.absolutePath
 }
 
@@ -2942,7 +2945,8 @@ private fun AddMemberBottomSheet(
         uri?.let { avatarPath = saveAvatarToStorage(context, it) }
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        if (success && cameraUri != null) avatarPath = saveAvatarToStorage(context, cameraUri!!)
+        val uri = cameraUri
+        if (success && uri != null) avatarPath = saveAvatarToStorage(context, uri)
     }
 
     ModalBottomSheet(
@@ -2976,9 +2980,10 @@ private fun AddMemberBottomSheet(
                             .clickable { showPickerDialog = true },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (avatarPath != null) {
+                        val path = avatarPath
+                        if (path != null) {
                             AsyncImage(
-                                model = ImageRequest.Builder(context).data(File(avatarPath!!)).crossfade(true).build(),
+                                model = ImageRequest.Builder(context).data(File(path)).crossfade(true).build(),
                                 contentDescription = "Avatar", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
                             )
                         } else { Text("📷", fontSize = 28.sp) }

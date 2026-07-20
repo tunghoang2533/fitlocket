@@ -307,10 +307,11 @@ fun AiScreen(
                             }
 
                             // Card đề xuất bài tập từ AI (nếu có)
-                            if (uiState.suggestedWorkoutExercises != null && uiState.suggestedWorkoutExercises!!.isNotEmpty()) {
+                            val suggestedExercises = uiState.suggestedWorkoutExercises
+                            if (suggestedExercises != null && suggestedExercises.isNotEmpty()) {
                                 item {
                                     WorkoutSuggestionCard(
-                                        exercises = uiState.suggestedWorkoutExercises!!,
+                                        exercises = suggestedExercises,
                                         onApply = { showApplyDialog = true },
                                         onDismiss = { aiViewModel.dismissSuggestedWorkout() }
                                     )
@@ -318,10 +319,11 @@ fun AiScreen(
                             }
 
                             // Card đề xuất lịch tập tuần từ AI (nếu có)
-                            if (uiState.suggestedWeeklyWorkouts != null && uiState.suggestedWeeklyWorkouts!!.isNotEmpty()) {
+                            val suggestedWeekly = uiState.suggestedWeeklyWorkouts
+                            if (suggestedWeekly != null && suggestedWeekly.isNotEmpty()) {
                                 item {
                                     WeeklyWorkoutSuggestionCard(
-                                        weeklyMap = uiState.suggestedWeeklyWorkouts!!,
+                                        weeklyMap = suggestedWeekly,
                                         onApply = { showWeeklyApplyDialog = true },
                                         onDismiss = { aiViewModel.dismissSuggestedWorkout() }
                                     )
@@ -430,18 +432,19 @@ fun AiScreen(
     }
 
     // ─── DIALOG ÁP DỤNG BÀI TẬP ───
-    if (showApplyDialog && uiState.suggestedWorkoutExercises != null) {
+    val suggestedExercisesForDialog = uiState.suggestedWorkoutExercises
+    if (showApplyDialog && suggestedExercisesForDialog != null) {
         val todayOfWeek = java.time.LocalDate.now().dayOfWeek.value
         val todayIndex = todayOfWeek - 1
         val dayNames = listOf("Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật")
         val todayName = dayNames.getOrElse(todayIndex) { "Hôm nay" }
 
         WorkoutTodayConfirmationDialog(
-            exercises = uiState.suggestedWorkoutExercises!!,
+            exercises = suggestedExercisesForDialog,
             todayName = todayName,
             onDismiss = { showApplyDialog = false },
             onConfirm = {
-                aiViewModel.applySuggestedWorkout(todayIndex, uiState.suggestedWorkoutExercises!!)
+                aiViewModel.applySuggestedWorkout(todayIndex, suggestedExercisesForDialog)
                 showApplyDialog = false
                 Toast.makeText(context, "✅ Đã áp dụng bài tập AI vào $todayName (Hôm nay)", Toast.LENGTH_SHORT).show()
             }
@@ -449,7 +452,8 @@ fun AiScreen(
     }
 
     // ─── DIALOG ÁP DỤNG LỊCH TẬP TUẦN ───
-    if (showWeeklyApplyDialog && uiState.suggestedWeeklyWorkouts != null) {
+    val suggestedWeeklyForDialog = uiState.suggestedWeeklyWorkouts
+    if (showWeeklyApplyDialog && suggestedWeeklyForDialog != null) {
         AlertDialog(
             onDismissRequest = { showWeeklyApplyDialog = false },
             containerColor = MaterialTheme.colorScheme.surface,
@@ -482,7 +486,7 @@ fun AiScreen(
                     }
                     Button(
                         onClick = {
-                            aiViewModel.applySuggestedWeeklyWorkout(uiState.suggestedWeeklyWorkouts!!)
+                            aiViewModel.applySuggestedWeeklyWorkout(suggestedWeeklyForDialog)
                             showWeeklyApplyDialog = false
                             Toast.makeText(context, "✅ Đã áp dụng lịch tập mới cho cả tuần!", Toast.LENGTH_SHORT).show()
                         },

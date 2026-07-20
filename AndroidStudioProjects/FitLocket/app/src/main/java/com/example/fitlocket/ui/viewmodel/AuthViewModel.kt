@@ -41,7 +41,9 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         try {
             auth.removeAuthStateListener(authListener)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            android.util.Log.e("AuthViewModel", "Error removing auth state listener", e)
+        }
     }
 
     fun onLoginSuccess() {
@@ -56,6 +58,8 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         try {
             auth.signOut()
             _showLoginScreen.value = true
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            android.util.Log.e("AuthViewModel", "Error signing out", e)
+        }
     }
 }

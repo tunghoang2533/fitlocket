@@ -178,7 +178,6 @@ data class WorkoutUiState(
     val selectedRestDuration: RestDuration = RestDuration.MEDIUM, // Tùy chỉnh nghỉ
     val showExerciseLibrary: Boolean = false,                      // Hiển thị kho bài tập
     val showRestPicker: Boolean = false,                           // Hiển thị chọn nghỉ
-    val context: Context? = null,
     // ─── Khảo sát sau tập ───
     val showSurveyDialog: Boolean = false,                         // Hiển thị dialog khảo sát
     val surveyDayIndex: Int = -1,                                  // Ngày tập vừa hoàn thành
@@ -214,7 +213,6 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         repository = FitRepository(db.fitDao())
         val hasCompleted = prefs.getBoolean("has_completed_workout_assessment", false)
         _state.value = _state.value.copy(
-            context = application,
             hasCompletedAssessment = hasCompleted
         )
         loadMembers()
@@ -585,10 +583,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 val newElapsed = pd.totalElapsedSeconds + 1
                 if (newTimer <= 0) {
                     // Rung + beep khi hết giờ
-                    val ctx = _state.value.context
-                    if (ctx != null) {
-                        WorkoutSoundManager.vibrate(ctx, 150)
-                    }
+                    val ctx = getApplication<Application>()
+                    WorkoutSoundManager.vibrate(ctx, 150)
                     _state.value = _state.value.copy(
                         playerData = pd.copy(
                             timerSeconds = 0,
@@ -783,10 +779,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
     /** Đánh dấu hoàn thành 1 set. */
     fun completeCurrentSet() {
         val pd = _state.value.playerData
-        val ctx = _state.value.context
-        if (ctx != null) {
-            WorkoutSoundManager.vibrate(ctx, 80)
-        }
+        val ctx = getApplication<Application>()
+        WorkoutSoundManager.vibrate(ctx, 80)
 
         if (pd.currentPhase == WorkoutPhase.WARMUP) {
             stopTimer()
@@ -863,10 +857,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         )
 
         // Sound + vibration celebration
-        val ctx = _state.value.context
-        if (ctx != null) {
-            WorkoutSoundManager.vibrateCelebration(ctx)
-        }
+        val ctx = getApplication<Application>()
+        WorkoutSoundManager.vibrateCelebration(ctx)
 
         val userId = _state.value.adminUser?.id ?: 0
         if (userId > 0) {
@@ -1131,10 +1123,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 }
                 
                 if (reachedZero) {
-                    val ctx = _state.value.context
-                    if (ctx != null) {
-                        WorkoutSoundManager.vibrate(ctx, 150)
-                    }
+                    val ctx = getApplication<Application>()
+                    WorkoutSoundManager.vibrate(ctx, 150)
                     completeCurrentSet()
                     break
                 }
@@ -1178,10 +1168,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 }
 
                 if (reachedZero) {
-                    val ctx = _state.value.context
-                    if (ctx != null) {
-                        WorkoutSoundManager.vibrate(ctx, 200)
-                    }
+                    val ctx = getApplication<Application>()
+                    WorkoutSoundManager.vibrate(ctx, 200)
                     nextExToSpeak?.let { ex ->
                         speakExerciseName(ex.name)
                         startExerciseTimer(ex)
@@ -1225,7 +1213,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
 
     private fun initSound() {
         if (!soundInitialized) {
-            _state.value.context?.let { WorkoutSoundManager.init(it) }
+            val app = getApplication<Application>()
+            WorkoutSoundManager.init(app)
             soundInitialized = true
         }
     }

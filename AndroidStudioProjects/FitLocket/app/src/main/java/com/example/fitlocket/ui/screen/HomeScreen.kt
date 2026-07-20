@@ -505,7 +505,7 @@ private fun UserSwitcherBottomSheet(
             }
 
             // Guest account
-            Divider(
+            HorizontalDivider(
                 modifier  = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                 thickness = 0.5.dp,
                 color     = textSec.copy(alpha = 0.2f)
@@ -1916,8 +1916,9 @@ private fun WeightCard(
     val bmi         = scaleData?.bmi ?: 0.0
     val bmiCategory = getBmiCategory(bmi)
     val isBmiValid  = bmi > 0
-    val diff        = if (scaleData != null && (lastWeight ?: 0.0) > 0)
-                          scaleData.weight - lastWeight!! else null
+    val localLastWeight = lastWeight
+    val diff        = if (scaleData != null && localLastWeight != null && localLastWeight > 0)
+                          scaleData.weight - localLastWeight else null
 
     val dateStr = remember { SimpleDateFormat("yyyy/MM/dd HH:mm:ss", Locale.getDefault()).format(Date()) }
 

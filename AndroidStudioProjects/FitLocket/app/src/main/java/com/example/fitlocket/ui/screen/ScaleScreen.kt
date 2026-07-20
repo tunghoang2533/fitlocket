@@ -82,11 +82,11 @@ fun ScaleScreen(
     val isIdle by remember { derivedStateOf { sBleStatus.value == BleStatus.IDLE } }
     val hasData by remember { derivedStateOf { sScaleData.value != null && sBleStatus.value == BleStatus.DATA_RECEIVED } }
     val isIdleWithData by remember {
-        derivedStateOf { isIdle && sScaleData.value != null && sScaleData.value!!.weight > 0 }
+        derivedStateOf { isIdle && (sScaleData.value?.weight?.toDouble() ?: 0.0) > 0.0 }
     }
     val isLoading by remember { derivedStateOf { isScanning || isIdle } }
     val hasLiveWeight by remember {
-        derivedStateOf { isScanning && sScaleData.value != null && sScaleData.value!!.weight > 0 }
+        derivedStateOf { isScanning && (sScaleData.value?.weight?.toDouble() ?: 0.0) > 0.0 }
     }
     val showData by remember {
         derivedStateOf { hasData || isLocked || isIdleWithData || hasLiveWeight }
@@ -223,11 +223,12 @@ fun ScaleScreen(
                                 modifier = Modifier.alpha(scanAlpha * 0.7f)
                             )
                             Spacer(modifier = Modifier.height(16.dp))
-                            if (currentUser != null) {
-                                MemberAvatarSmall(user = currentUser!!, size = 36)
+                            val localUser = currentUser
+                            if (localUser != null) {
+                                MemberAvatarSmall(user = localUser, size = 36)
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    text = currentUser!!.name,
+                                    text = localUser.name,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = FitLocketTheme.colors.success
@@ -305,16 +306,17 @@ fun ScaleScreen(
                                 color = MaterialTheme.colorScheme.onBackground,
                                 fontWeight = FontWeight.Bold
                             )
-                            if (currentUser != null) {
+                            val localUser = currentUser
+                            if (localUser != null) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    MemberAvatarSmall(user = currentUser!!, size = 22)
+                                    MemberAvatarSmall(user = localUser, size = 22)
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = currentUser!!.name,
+                                        text = localUser.name,
                                         color = if (isLocked) FitLocketTheme.colors.success else MaterialTheme.colorScheme.primary,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium
@@ -461,12 +463,13 @@ fun ScaleScreen(
         }
 
         // ─── DELETE CONFIRMATION DIALOG (xoá lịch sử cân) ───
-        if (showDeleteDialog && deleteTarget != null) {
+        val target = deleteTarget
+        if (showDeleteDialog && target != null) {
             DeleteConfirmDialog(
-                metric = deleteTarget!!,
+                metric = target,
                 memberName = currentUser?.name ?: "",
                 onConfirm = {
-                    viewModel.deleteWeightMetric(deleteTarget!!)
+                    viewModel.deleteWeightMetric(target)
                     showDeleteDialog = false
                     deleteTarget = null
                 },

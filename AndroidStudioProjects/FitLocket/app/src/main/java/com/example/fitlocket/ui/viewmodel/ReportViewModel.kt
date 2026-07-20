@@ -162,7 +162,9 @@ class ReportViewModel(application: Application) : AndroidViewModel(application) 
                     dailyStepsMap = healthSyncManager.readStepsByDay(startOfMonth, endOfMonth)
                     totalSteps = dailyStepsMap.values.sum()
                     avgDailySteps = if (daysInMonth > 0) totalSteps / daysInMonth else 0
-                } catch (_: Exception) { }
+                } catch (e: Exception) {
+                    android.util.Log.e("ReportViewModel", "Failed to fetch steps from healthSyncManager", e)
+                }
             }
 
             _report.value = MonthlyReportData(

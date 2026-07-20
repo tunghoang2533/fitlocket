@@ -620,8 +620,9 @@ private fun ExerciseLibraryDialog(
     var selectedGroup by remember { mutableStateOf<MuscleGroup?>(null) }
 
     val exercises = remember(selectedGroup, searchQuery) {
-        val all = if (selectedGroup != null) {
-            ExerciseLibrary.getByMuscleGroup(selectedGroup!!)
+        val currentGroup = selectedGroup
+        val all = if (currentGroup != null) {
+            ExerciseLibrary.getByMuscleGroup(currentGroup)
         } else {
             ExerciseLibrary.allExercises
         }

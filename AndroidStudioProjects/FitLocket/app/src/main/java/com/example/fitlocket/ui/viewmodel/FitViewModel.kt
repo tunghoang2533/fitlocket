@@ -124,7 +124,9 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
 
         try {
             FirebaseSyncManager(repository, viewModelScope)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            android.util.Log.e("FitViewModel", "Failed to initialize FirebaseSyncManager", e)
+        }
 
         // Kiểm tra Health Connect availability
         _healthConnectAvailable.value = healthSyncManager.isAvailable
@@ -288,7 +290,9 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
             if (created != null) {
                 _selectedUserId.value = created.id
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+            android.util.Log.e("FitViewModel", "Failed to select newly created user", e)
+        }
     }
 
     private suspend fun saveWeightMetricToDb(metric: WeightMetric) {
@@ -532,7 +536,9 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 NotificationHelper.markGoalNotified(context, "weight_goal")
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+            android.util.Log.e("FitViewModel", "Failed to check weight goal achievement", e)
+        }
     }
 
     fun clearSaveMessage() {
