@@ -102,9 +102,6 @@ fun ScaleScreen(
     var deleteTarget by remember { mutableStateOf<WeightMetric?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
-    // Tab: 0 = Cân, 1 = Lịch sử
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
-
     // Weight goal state
     var weightGoals by remember { mutableStateOf<List<WeightGoal>>(emptyList()) }
     var showGoalDialog by remember { mutableStateOf(false) }
@@ -182,59 +179,10 @@ fun ScaleScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // ===== THANH CHỌN THÀNH VIÊN (chỉ chọn, không thêm/xoá) =====
-        MemberSelectorRow(
-            members = allUsers,
-            selectedId = currentUser?.id ?: 0,
-            onSelect = { viewModel.selectUser(it.id) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-        )
 
-        // ===== TAB TOGGLE: Cân | Lịch sử =====
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .padding(top = 104.dp, start = 24.dp, end = 24.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val tabs = listOf("⚖️ Cân", "📊 Lịch sử")
-            tabs.forEachIndexed { index, label ->
-                val selected = selectedTabIndex == index
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-                        )
-                        .clickable { selectedTabIndex = index },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        fontSize = 17.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (index < tabs.lastIndex) {
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(24.dp)
-                            .background(MaterialTheme.colorScheme.outline)
-                    )
-                }
-            }
-        }
 
-        // ===== NỘI DUNG THEO TAB (có animation chuyển thành viên) =====
-        val animKey = currentUser?.id?.toString() + "/" + selectedTabIndex
+        // ===== NỘI DUNG MÀN HÌNH CÂN (có animation chuyển thành viên) =====
+        val animKey = currentUser?.id?.toString() ?: ""
         AnimatedContent(
             targetState = animKey,
             transitionSpec = {
@@ -245,33 +193,14 @@ fun ScaleScreen(
             label = "memberSwitch",
             modifier = Modifier.fillMaxSize()
         ) { key ->
-            val tab = key.substringAfter("/").toIntOrNull() ?: 0
-            when (tab) {
-                1 -> {
-                    // ─── TAB LỊCH SỬ CHỈ SỐ ───
-                    MetricsHistoryView(
-                        metrics = weightMetrics,
-                        memberName = currentUser?.name ?: "",
-                        memberAvatar = currentUser?.avatar,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = 164.dp),
-                        onDeleteMetric = { metric ->
-                            deleteTarget = metric
-                            showDeleteDialog = true
-                        }
-                    )
-                }
-
-                else -> {
-                    // ─── TAB CÂN (mặc định 0) ───
-
-                    // ========== TRẠNG THÁI CHỜ ==========
+            Column(modifier = Modifier.fillMaxSize()) {
+                // ========== TRẠNG THÁI CHỜ ==========
                     if (showWaiting) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = 164.dp, start = 24.dp, end = 24.dp),
+                                .statusBarsPadding()
+                                .padding(top = 56.dp, start = 24.dp, end = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
@@ -331,7 +260,8 @@ fun ScaleScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = 164.dp)
+                                .statusBarsPadding()
+                                .padding(top = 56.dp)
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -473,7 +403,8 @@ fun ScaleScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = 164.dp, start = 24.dp, end = 24.dp),
+                                .statusBarsPadding()
+                                .padding(top = 56.dp, start = 24.dp, end = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
@@ -511,10 +442,10 @@ fun ScaleScreen(
                             onDeleteGoal = { viewModel.deleteWeightGoal(it) },
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = 164.dp)
+                                .statusBarsPadding()
+                                .padding(top = 56.dp)
                         )
                     }
-                }
             }
         }
         // ─── CONFIRMATION DIALOG (cân bất thường) ───
@@ -570,7 +501,7 @@ private fun WeightConfirmDialog(
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1A)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth(0.92f)
@@ -594,7 +525,7 @@ private fun WeightConfirmDialog(
 
                 Text(
                     text = "Cân nặng thay đổi bất thường",
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -606,16 +537,16 @@ private fun WeightConfirmDialog(
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Lần trước", color = Color(0xFF9E9E9E), fontSize = 12.sp)
+                        Text("Lần trước", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                         Text(
                             text = "${String.format("%.1f", pending.lastWeight ?: 0.0)} kg",
-                            color = Color(0xFFE0E0E0),
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Chênh lệch", color = Color(0xFF9E9E9E), fontSize = 12.sp)
+                        Text("Chênh lệch", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                         Text(
                             text = "$diffSign${String.format("%.1f", pending.diff)} kg",
                             color = diffColor,
@@ -624,10 +555,10 @@ private fun WeightConfirmDialog(
                         )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Lần này", color = Color(0xFF9E9E9E), fontSize = 12.sp)
+                        Text("Lần này", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                         Text(
                             text = "${String.format("%.1f", pending.rawWeight)} kg",
-                            color = Color(0xFFE0E0E0),
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -637,7 +568,7 @@ private fun WeightConfirmDialog(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = "Có thể bạn đang cầm đồ nặng hoặc mặc nhiều quần áo?",
-                    color = Color(0xFF9E9E9E),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center
                 )
@@ -649,18 +580,18 @@ private fun WeightConfirmDialog(
                     OutlinedTextField(
                         value = editText,
                         onValueChange = { editText = it },
-                        label = { Text("Nhập cân nặng (kg)", color = Color(0xFF9E9E9E)) },
-                        suffix = { Text("kg", color = Color(0xFF666666)) },
+                        label = { Text("Nhập cân nặng (kg)", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        suffix = { Text("kg", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = Color(0xFF0288D1),
-                            unfocusedBorderColor = Color(0xFF333333),
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                             cursorColor = Color(0xFF0288D1),
-                            focusedContainerColor = Color(0xFF252525),
-                            unfocusedContainerColor = Color(0xFF252525),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -751,7 +682,7 @@ private fun DeleteConfirmDialog(
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1A)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             shape = RoundedCornerShape(24.dp),
             modifier = Modifier.fillMaxWidth(0.85f).wrapContentHeight()
         ) {
@@ -771,20 +702,20 @@ private fun DeleteConfirmDialog(
                 Spacer(Modifier.height(16.dp))
                 Text(
                     text = "Xoá lần cân này?",
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "$memberName · ${sdf.format(java.util.Date(metric.timestamp))}",
-                    color = Color(0xFF9E9E9E),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "${String.format("%.1f", metric.weight)} kg · BMI ${String.format("%.1f", metric.bmi)}",
-                    color = Color(0xFFE0E0E0),
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -838,7 +769,7 @@ private fun MetricsHistoryView(
         // Header
         Text(
             text = "📊 Lịch sử chỉ số",
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onBackground,
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold
         )
@@ -1099,13 +1030,13 @@ private fun StatCard(
     modifier: Modifier = Modifier
 ) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = modifier
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, color = Color.Gray, fontSize = 12.sp)
+            Text(title, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
-            Text(value, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(value, color = MaterialTheme.colorScheme.onSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             val changeText = if (change >= 0) "+${String.format("%.1f", change)} $unit"
             else "${String.format("%.1f", change)} $unit"
             Text(
@@ -1128,7 +1059,7 @@ private fun MetricHistoryList(
     val sdf = java.text.SimpleDateFormat("HH:mm dd/MM", java.util.Locale.getDefault())
     metrics.take(30).forEach { m ->
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp)
@@ -1181,7 +1112,7 @@ private fun MetricHistoryList(
 @Composable
 private fun BodyCompositionGrid(data: ScaleData) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
@@ -1229,81 +1160,7 @@ private fun BodyCompositionGrid(data: ScaleData) {
     }
 }
 
-/** Thanh chọn thành viên đơn giản (chỉ chọn, không thêm/xoá). */
-@Composable
-private fun MemberSelectorRow(
-    members: List<User>,
-    selectedId: Int,
-    onSelect: (User) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        color = Color(0xFF1A1A1A),
-        tonalElevation = 4.dp
-    ) {
-        LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items(members, key = { it.id }) { user ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .width(56.dp)
-                        .clickable { onSelect(user) }
-                ) {
-                    // Avatar với viền active
-                    Box(modifier = Modifier.size(44.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(AvatarColors[(user.id - 1).coerceIn(0, AvatarColors.lastIndex)])
-                                .then(
-                                    if (user.id == selectedId) Modifier.border(2.5.dp, Color(0xFF0288D1), CircleShape)
-                                    else Modifier.border(1.5.dp, Color(0xFF424242), CircleShape)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (user.avatar != null) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(LocalContext.current)
-                                        .data(File(user.avatar))
-                                        .crossfade(true)
-                                        .build(),
-                                    contentDescription = user.name,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
-                            } else {
-                                Text(
-                                    text = user.name.first().uppercase(),
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = user.name,
-                        fontSize = 10.sp,
-                        fontWeight = if (user.id == selectedId) FontWeight.Bold else FontWeight.Normal,
-                        color = if (user.id == selectedId) Color.White else Color.Gray,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
+
 
 
 

@@ -157,20 +157,10 @@ class ReportViewModel(application: Application) : AndroidViewModel(application) 
 
             if (healthSyncManager.isAvailable) {
                 try {
-                    val stepsData = healthSyncManager.readSteps(startOfMonth, endOfMonth)
-                    // Chia steps theo ngày (đọc từng ngày)
-                    val stepsMap = mutableMapOf<LocalDate, Long>()
-                    for (day in 0 until daysInMonth) {
-                        val date = ym.atDay(day + 1)
-                        val dayStart = date.atStartOfDay(ZoneId.systemDefault()).toInstant()
-                        val dayEnd = date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant()
-                        val daySteps = healthSyncManager.readSteps(dayStart, dayEnd)
-                        if (daySteps > 0) {
-                            stepsMap[date] = daySteps
-                        }
-                    }
-                    dailyStepsMap = stepsMap
-                    totalSteps = stepsMap.values.sum()
+                    // Tối ưu: CHỈ gọi 1 API thay vì 31 lần
+                    // Dùng readStepsByDay để đọc cả tháng trong 1 request và group theo ngày
+                    dailyStepsMap = healthSyncManager.readStepsByDay(startOfMonth, endOfMonth)
+                    totalSteps = dailyStepsMap.values.sum()
                     avgDailySteps = if (daysInMonth > 0) totalSteps / daysInMonth else 0
                 } catch (_: Exception) { }
             }

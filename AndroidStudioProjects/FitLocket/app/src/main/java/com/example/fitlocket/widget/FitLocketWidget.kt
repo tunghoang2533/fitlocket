@@ -46,12 +46,42 @@ open class FitLocketWidget : AppWidgetProvider() {
     }
 
     companion object {
+        private const val PREFS_NAME = "widget_cache"
+        private const val KEY_WATER_GOAL = "water_goal_ml"
+        private const val KEY_STEP_GOAL = "step_goal"
+
+        private fun loadCachedWaterGoal(context: Context): Int {
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_WATER_GOAL, 2000)
+        }
+
+        private fun saveCachedWaterGoal(context: Context, goalMl: Int) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_WATER_GOAL, goalMl)
+                .apply()
+        }
+
+        private fun loadCachedStepGoal(context: Context): Int {
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_STEP_GOAL, 10000)
+        }
+
+        private fun saveCachedStepGoal(context: Context, goal: Int) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_STEP_GOAL, goal)
+                .apply()
+        }
+
         private var cachedSteps: Long = 0L
         private var cachedWaterMl: Int = 0
         private var cachedWaterGoalMl: Int = 2000
+        private var cachedWaterGoalInitialized: Boolean = false
         private var cachedWeight: Double? = null
         private var cachedCalories: Int = 0
         private var cachedMaxSteps: Int = 10000
+        private var cachedMaxStepsInitialized: Boolean = false
         private var cachedIsLoading: Boolean = false
 
         /** Map lưu layout resource tương ứng với từng appWidgetId. */
@@ -100,12 +130,20 @@ open class FitLocketWidget : AppWidgetProvider() {
             cachedSteps = steps
             cachedWaterMl = waterMl
             cachedWaterGoalMl = waterGoalMl
+            cachedWaterGoalInitialized = true
+            cachedMaxSteps = maxSteps
+            cachedMaxStepsInitialized = true
+            // Persist goal để widget luôn có giá trị đúng ngay từ lần khởi tạo đầu
+            saveCachedWaterGoal(context, waterGoalMl)
+            saveCachedStepGoal(context, maxSteps)
             cachedWeight = weightKg
             cachedCalories = calories
-            cachedMaxSteps = maxSteps
 
+            forceRefreshWidgets(context)
+        }
+
+        fun forceRefreshWidgets(context: Context) {
             val appWidgetManager = AppWidgetManager.getInstance(context)
-            // Collect widget IDs from ALL provider classes (sizes + themes)
             val providerClasses = listOf(
                 FitLocketWidget::class.java,
                 FitLocketWidgetSmall::class.java,
@@ -137,6 +175,14 @@ open class FitLocketWidget : AppWidgetProvider() {
 
             // ─── Phát hiện Dark/Light Mode ───
             val isDark = isDarkMode(context)
+
+            // ─── Khôi phục goal từ SharedPreferences nếu cache chưa được ghi đè ───
+            if (!cachedWaterGoalInitialized) {
+                cachedWaterGoalMl = loadCachedWaterGoal(context)
+            }
+            if (!cachedMaxStepsInitialized) {
+                cachedMaxSteps = loadCachedStepGoal(context)
+            }
 
             // ─── Loading state ───
             val isLoading = cachedIsLoading

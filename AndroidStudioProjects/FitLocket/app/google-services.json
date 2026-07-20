@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "545684487920",
+    "project_id": "fitlocket-app-96147",
+    "storage_bucket": "fitlocket-app-96147.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:545684487920:android:80fdb5de1a7638d39b4c35",
+        "android_client_info": {
+          "package_name": "com.tunghoang.fitlocket"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAVvGdpec4Y4V9d0Q1XldDz1NF43L5aPp4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -461,8 +461,10 @@ private fun WorkoutStatCircle(icon: String, value: String, label: String, color:
 @Composable
 private fun WaterStepsSection(report: com.example.fitlocket.ui.viewmodel.MonthlyReportData) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        WaterStatsCard("💧", if (report.totalWaterMl > 1000) "${report.totalWaterMl / 1000}L" else "${report.totalWaterMl}ml", "Tổng nước", "TB ${report.avgDailyWaterMl}ml/ngày", Color(0xFF2196F3), (report.avgDailyWaterMl.toFloat() / 2000).coerceIn(0f, 1f), modifier = Modifier.weight(1f))
-        WaterStatsCard("🚶", if (report.totalSteps > 1000) "${report.totalSteps / 1000}K" else "${report.totalSteps}", "Tổng bước", "TB ${report.avgDailySteps}/ngày", Color(0xFF4CAF50), (report.avgDailySteps.toFloat() / 10000).coerceIn(0f, 1f), modifier = Modifier.weight(1f))
+        val waterGoal = report.user?.dailyWaterGoalMl ?: 2000
+        val stepGoal = report.user?.dailyStepGoal ?: 10000
+        WaterStatsCard("💧", if (report.totalWaterMl > 1000) "${report.totalWaterMl / 1000}L" else "${report.totalWaterMl}ml", "Tổng nước", "TB ${report.avgDailyWaterMl}ml/ngày", Color(0xFF2196F3), (report.avgDailyWaterMl.toFloat() / waterGoal).coerceIn(0f, 1f), modifier = Modifier.weight(1f))
+        WaterStatsCard("🚶", if (report.totalSteps > 1000) "${report.totalSteps / 1000}K" else "${report.totalSteps}", "Tổng bước", "TB ${report.avgDailySteps}/ngày", Color(0xFF4CAF50), (report.avgDailySteps.toFloat() / stepGoal).coerceIn(0f, 1f), modifier = Modifier.weight(1f))
     }
 }
 

@@ -36,16 +36,17 @@ fun WaterTrackerContent(
     uiState: WaterUiState,
     onAddWater: (Int) -> Unit,
     onDeleteEntry: (com.example.fitlocket.data.model.WaterEntry) -> Unit,
-    onSetGoal: (Int) -> Unit
+    onSetGoal: (Int, Int) -> Unit  // (goalMl, userId)
 ) {
     val colors = FitLocketTheme.colors
-    val isDark = isSystemInDarkTheme()
+    val isDark = FitLocketTheme.colors.isDark
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
+            .padding(start = 20.dp, end = 20.dp, top = 56.dp)
     ) {
         // ─── HEADER ───
         Text(
@@ -173,15 +174,16 @@ fun WaterTrackerContent(
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf(100, 200, 300, 500).forEach { ml ->
                         Button(
                             onClick = { onAddWater(ml) },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(52.dp),
-                            shape = RoundedCornerShape(12.dp),
+                                .height(46.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFF0288D1).copy(alpha = 0.8f),
                                 contentColor = Color.White
@@ -189,8 +191,9 @@ fun WaterTrackerContent(
                         ) {
                             Text(
                                 text = "${ml}ml",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
                         }
                     }
@@ -411,7 +414,7 @@ fun WaterTrackerContent(
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = {
-                                goalText.toIntOrNull()?.let { onSetGoal(it) }
+                                goalText.toIntOrNull()?.let { onSetGoal(it, 0) }  // userId từ WaterOnlyScreen/WaterActivityScreen
                                 showGoalEditor = false
                             },
                             enabled = goalText.toIntOrNull() != null,

@@ -90,6 +90,11 @@ class HealthSyncManager(private val context: Context) {
         }
     }
 
+    /** Kiểm tra quyền đọc bước chân. */
+    suspend fun hasStepsReadPermission(): Boolean {
+        return hasPermission(HealthPermission.getReadPermission(StepsRecord::class))
+    }
+
     /** Lấy intent để mở màn hình cấp quyền Health Connect. */
     fun getPermissionIntentContract() = PermissionController.createRequestPermissionResultContract()
 
@@ -270,6 +275,25 @@ class HealthSyncManager(private val context: Context) {
             val request = ReadRecordsRequest(
                 recordType = StepsRecord::class,
                 timeRangeFilter = TimeRangeFilter.between(startOfWeek, endOfToday)
+            )
+            val response = client.readRecords(request)
+            response.records
+                .groupBy { it.startTime.atZone(ZoneId.systemDefault()).toLocalDate() }
+                .mapValues { (_, records) -> records.sumOf { it.count } }
+        } catch (_: Exception) { emptyMap() }
+    }
+
+    /**
+     * Đọc steps trong khoảng thời gian, trả về map Ngày -> Steps (1 lần gọi API).
+     * Tối ưu hơn so với gọi [readSteps] cho từng ngày riêng lẻ.
+     * Dùng trong ReportViewModel để lấy steps theo ngày cho cả tháng.
+     */
+    suspend fun readStepsByDay(startTime: Instant, endTime: Instant): Map<java.time.LocalDate, Long> {
+        val client = healthConnectClient ?: return emptyMap()
+        return try {
+            val request = ReadRecordsRequest(
+                recordType = StepsRecord::class,
+                timeRangeFilter = TimeRangeFilter.between(startTime, endTime)
             )
             val response = client.readRecords(request)
             response.records

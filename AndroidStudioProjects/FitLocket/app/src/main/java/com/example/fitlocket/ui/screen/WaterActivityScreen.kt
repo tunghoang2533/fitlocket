@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
@@ -31,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.fitlocket.ui.viewmodel.FitViewModel
 import com.example.fitlocket.ui.viewmodel.WaterUiState
 import com.example.fitlocket.ui.viewmodel.WaterViewModel
+import com.example.fitlocket.ui.theme.FitLocketTheme
 import com.example.fitlocket.util.formatNumber
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -44,7 +46,8 @@ import java.util.*
 @Composable
 fun WaterOnlyScreen(
     viewModel: FitViewModel = viewModel(),
-    waterViewModel: WaterViewModel = viewModel()
+    waterViewModel: WaterViewModel = viewModel(),
+    currentUserId: Int? = null
 ) {
     val currentUser by viewModel.currentUser.observeAsState()
     val waterState by waterViewModel.uiState.collectAsState()
@@ -54,36 +57,14 @@ fun WaterOnlyScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // ─── TIÊU ĐỀ ───
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 16.dp, start = 24.dp, end = 24.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("💧", fontSize = 22.sp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Lịch sử uống nước",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
-
-            // ─── CONTENT ───
-            Box(modifier = Modifier.fillMaxSize()) {
-                WaterTrackerContent(
-                    uiState = waterState,
-                    onAddWater = { amount ->
-                        currentUser?.id?.let { uid -> waterViewModel.addWater(amount, uid) }
-                    },
-                    onDeleteEntry = { entry -> waterViewModel.deleteEntry(entry) },
-                    onSetGoal = { goal -> waterViewModel.setDailyGoal(goal) }
-                )
-            }
-        }
+        WaterTrackerContent(
+            uiState = waterState,
+            onAddWater = { amount ->
+                currentUser?.id?.let { uid -> waterViewModel.addWater(amount, uid) }
+            },
+            onDeleteEntry = { entry -> waterViewModel.deleteEntry(entry) },
+            onSetGoal = { goal, _ -> waterViewModel.setDailyGoal(goal, currentUserId ?: currentUser?.id ?: 0) }
+        )
     }
 }
 
@@ -117,36 +98,15 @@ fun ActivityOnlyScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // ─── TIÊU ĐỀ ───
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 16.dp, start = 24.dp, end = 24.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("🚶", fontSize = 22.sp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Chi tiết vận động",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
-
-            // ─── CONTENT ───
-            Box(modifier = Modifier.fillMaxSize()) {
-                ActivityTrackerContent(
-                    todaySteps = todaySteps,
-                    weeklySteps = weeklySteps,
-                    calories = stepsCalories,
-                    distanceKm = stepsDistance,
-                    dailyStepGoal = currentUser?.dailyStepGoal ?: 10000,
-                    onRefresh = { viewModel.loadStepsData() }
-                )
-            }
-        }
+        ActivityTrackerContent(
+            todaySteps = todaySteps,
+            weeklySteps = weeklySteps,
+            calories = stepsCalories,
+            distanceKm = stepsDistance,
+            dailyStepGoal = currentUser?.dailyStepGoal ?: 10000,
+            onRefresh = { viewModel.loadStepsData() },
+            onAddSteps = { steps -> currentUser?.id?.let { uid -> viewModel.setManualSteps(uid, steps) } }
+        )
     }
 }
 
@@ -241,7 +201,7 @@ fun WaterActivityScreen(
                                 }
                             },
                             onDeleteEntry = { entry -> waterViewModel.deleteEntry(entry) },
-                            onSetGoal = { goal -> waterViewModel.setDailyGoal(goal) }
+                            onSetGoal = { goal, _ -> waterViewModel.setDailyGoal(goal, currentUser?.id ?: 0) }
                         )
                     }
                 }
@@ -253,7 +213,8 @@ fun WaterActivityScreen(
                             calories = stepsCalories,
                             distanceKm = stepsDistance,
                             dailyStepGoal = currentUser?.dailyStepGoal ?: 10000,
-                            onRefresh = { viewModel.loadStepsData() }
+                            onRefresh = { viewModel.loadStepsData() },
+                            onAddSteps = { steps -> currentUser?.id?.let { uid -> viewModel.setManualSteps(uid, steps) } }
                         )
                     }
                 }
@@ -273,15 +234,17 @@ fun ActivityTrackerContent(
     calories: Int,
     distanceKm: Double,
     dailyStepGoal: Int = 10000,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onAddSteps: (Long) -> Unit
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = FitLocketTheme.colors.isDark
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
+            .padding(start = 20.dp, end = 20.dp, top = 56.dp)
     ) {
         Text(
             text = "🚶 Vận động hôm nay",
@@ -405,6 +368,63 @@ fun ActivityTrackerContent(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         textAlign = TextAlign.Center
                     )
+                }
+
+                // Custom steps input
+                var showCustomStepsInput by remember { mutableStateOf(false) }
+                var customStepsAmount by remember { mutableStateOf("") }
+
+                if (showCustomStepsInput) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = customStepsAmount,
+                            onValueChange = { if (it.all { c -> c.isDigit() }) customStepsAmount = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Nhập số bước chân", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color(0xFF4CAF50),
+                                cursorColor = Color(0xFF4CAF50),
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        FilledIconButton(
+                            onClick = {
+                                customStepsAmount.toLongOrNull()?.let { onAddSteps(it) }
+                                customStepsAmount = ""
+                                showCustomStepsInput = false
+                            },
+                            enabled = customStepsAmount.toLongOrNull() != null,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = Color(0xFF4CAF50)
+                            )
+                        ) {
+                            Icon(Icons.Default.Add, "Cập nhật", tint = Color.White)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { showCustomStepsInput = false }) {
+                        Text("Huỷ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                } else {
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(
+                        onClick = { showCustomStepsInput = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Add, null, modifier = Modifier.size(14.dp), tint = Color(0xFF4CAF50))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Nhập số bước chân thủ công", color = Color(0xFF4CAF50), fontSize = 13.sp)
+                    }
                 }
             }
         }

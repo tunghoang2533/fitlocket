@@ -18,6 +18,7 @@ object WidgetConfig {
     private const val KEY_SHOW_WATER_PROGRESS = "show_water_progress"
     private const val KEY_SHOW_WEIGHT = "show_weight"
     private const val KEY_SHOW_CALORIES = "show_calories"
+    private const val KEY_SHOW_FASTING = "show_fasting"
 
     // ─── DEFAULTS ───
 
@@ -44,6 +45,10 @@ object WidgetConfig {
     fun isCaloriesVisible(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_SHOW_CALORIES, true)
+
+    fun isFastingVisible(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SHOW_FASTING, true)
 
     // ─── SETTERS ───
 
@@ -75,6 +80,11 @@ object WidgetConfig {
     fun setCaloriesVisible(context: Context, visible: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_SHOW_CALORIES, visible).apply()
+    }
+
+    fun setFastingVisible(context: Context, visible: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_SHOW_FASTING, visible).apply()
     }
 
     /** Reset tất cả về mặc định (hiển thị tất cả). */

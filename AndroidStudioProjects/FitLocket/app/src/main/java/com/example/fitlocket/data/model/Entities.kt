@@ -24,7 +24,8 @@ data class User(
     val xpPoints: Int = 0,           // Tổng điểm kinh nghiệm tích luỹ
     val workoutCount: Int = 0,       // Tổng số buổi tập đã hoàn thành
     val dailyStepGoal: Int = 10000,  // Mục tiêu bước chân mỗi ngày
-    val dailyWaterGoalMl: Int = 2000 // Mục tiêu nước uống mỗi ngày (ml)
+    val dailyWaterGoalMl: Int = 2000, // Mục tiêu nước uống mỗi ngày (ml)
+    val dailyCalorieGoal: Int = 2200  // Mục tiêu calo mỗi ngày (kcal)
 )
 
 @Entity(tableName = "weight_metrics")
@@ -102,6 +103,58 @@ data class WaterEntry(
     val userId: Int,
     val amountMl: Int,              // Số ml mỗi lần uống
     val timestamp: Long = System.currentTimeMillis()
+)
+
+/**
+ * Lượng calo nạp vào (thức ăn / đồ uống).
+ * Mỗi entry là 1 lần ăn/uống, ghi nhận số calo và mô tả.
+ */
+@Entity(tableName = "calorie_entries")
+data class CalorieEntry(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val userId: Int,
+    val amountCalories: Int,         // Số calo (kcal)
+    val description: String,         // Mô tả món ăn (vd: "Bánh mì ốp la")
+    val mealType: String = "SNACK",  // "BREAKFAST", "LUNCH", "DINNER", "SNACK"
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+/**
+ * Món ăn yêu thích / preset — giúp thêm calo nhanh.
+ */
+@Entity(tableName = "meal_presets")
+data class MealPreset(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val userId: Int,
+    val name: String,                // Tên món (vd: "Phở bò")
+    val calories: Int,               // Số calo (kcal)
+    val mealType: String = "SNACK",  // "BREAKFAST", "LUNCH", "DINNER", "SNACK"
+    val emoji: String = "🍽️",       // Emoji hiển thị
+    val sortOrder: Int = 0           // Thứ tự sắp xếp
+)
+
+/**
+ * Phiên nhịn ăn đã hoàn thành — dùng cho biểu đồ thống kê.
+ */
+@Entity(tableName = "fasting_sessions")
+data class FastingSession(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val startTime: Long,
+    val endTime: Long,
+    val modeLabel: String,          // "16:8", "18:6", "20:4"
+    val fastingHours: Int,           // 16, 18, 20
+    val durationSeconds: Long,       // Tổng số giây đã nhịn
+    val completed: Boolean = false   // true = nhịn đủ thời gian, false = kết thúc sớm
+)
+
+/**
+ * Bài tập custom cho từng ngày trong tuần — lưu vào Room thay vì SharedPreferences.
+ */
+@Entity(tableName = "custom_workout_days")
+data class CustomWorkoutDay(
+    @PrimaryKey val dayIndex: Int,        // 0=Thứ2, 6=CN
+    val exercisesJson: String,            // JSON array of ParsedExercise
+    val lastModified: Long = System.currentTimeMillis()
 )
 
 /**

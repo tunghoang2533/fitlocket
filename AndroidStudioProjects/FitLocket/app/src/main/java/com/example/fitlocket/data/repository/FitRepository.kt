@@ -10,12 +10,14 @@ class FitRepository(private val fitDao: FitDao) {
 
     fun getUserById(userId: Int): Flow<User?> = fitDao.getUserById(userId)
     suspend fun insertUser(user: User) = fitDao.insertUser(user)
-    /** Xoá thành viên + toàn bộ dữ liệu (cân, ảnh, nước, mục tiêu) của họ. */
+    /** Xoá thành viên + toàn bộ dữ liệu (cân, ảnh, nước, mục tiêu, calo, preset) của họ. */
     suspend fun deleteUser(user: User) {
         fitDao.deleteWeightMetricsByUserId(user.id)
         fitDao.deleteMediaPostsByUserId(user.id)
         fitDao.deleteWaterEntriesByUserId(user.id)
         fitDao.deleteWeightGoalsByUserId(user.id)
+        fitDao.deleteCalorieEntriesByUserId(user.id)
+        fitDao.deleteMealPresetsByUserId(user.id)
         fitDao.deleteUser(user)
     }
     suspend fun updateUser(user: User) = fitDao.updateUser(user)
@@ -70,7 +72,36 @@ class FitRepository(private val fitDao: FitDao) {
     suspend fun deactivateAllGoals(userId: Int) = fitDao.deactivateAllGoals(userId)
     suspend fun deleteWeightGoal(goal: WeightGoal) = fitDao.deleteWeightGoal(goal)
 
+    // ─── Fasting Sessions / Lịch sử nhịn ăn ───
+    suspend fun insertFastingSession(session: FastingSession) = fitDao.insertFastingSession(session)
+    fun getFastingSessionsInRange(startTime: Long, endTime: Long): Flow<List<FastingSession>> =
+        fitDao.getFastingSessionsInRange(startTime, endTime)
+    fun getAllFastingSessions(): Flow<List<FastingSession>> = fitDao.getAllFastingSessions()
+    suspend fun deleteAllFastingSessions() = fitDao.deleteAllFastingSessions()
+
     // ─── Personal Goals / Mục tiêu cá nhân ───
     suspend fun updateDailyStepGoal(userId: Int, steps: Int) = fitDao.updateDailyStepGoal(userId, steps)
     suspend fun updateDailyWaterGoal(userId: Int, waterMl: Int) = fitDao.updateDailyWaterGoal(userId, waterMl)
+    suspend fun updateDailyCalorieGoal(userId: Int, calories: Int) = fitDao.updateDailyCalorieGoal(userId, calories)
+
+    // ─── Calorie Entries / Lịch sử calo ───
+    suspend fun insertCalorieEntry(entry: CalorieEntry) = fitDao.insertCalorieEntry(entry)
+    fun getCalorieEntriesForDay(userId: Int, startOfDay: Long, endOfDay: Long): Flow<List<CalorieEntry>> =
+        fitDao.getCalorieEntriesForDay(userId, startOfDay, endOfDay)
+    suspend fun getTotalCaloriesForDay(userId: Int, startOfDay: Long, endOfDay: Long): Int =
+        fitDao.getTotalCaloriesForDay(userId, startOfDay, endOfDay)
+    fun getAllCalorieEntries(userId: Int): Flow<List<CalorieEntry>> = fitDao.getAllCalorieEntries(userId)
+    suspend fun updateCalorieEntry(entry: CalorieEntry) = fitDao.updateCalorieEntry(entry)
+    suspend fun deleteCalorieEntry(entry: CalorieEntry) = fitDao.deleteCalorieEntry(entry)
+
+    // ─── Meal Presets / Món ăn yêu thích ───
+    suspend fun insertMealPreset(preset: MealPreset) = fitDao.insertMealPreset(preset)
+    fun getMealPresetsByUserId(userId: Int): Flow<List<MealPreset>> = fitDao.getMealPresetsByUserId(userId)
+    suspend fun deleteMealPreset(preset: MealPreset) = fitDao.deleteMealPreset(preset)
+
+    // ─── Custom Workout Days / Bài tập custom ───
+    suspend fun upsertCustomWorkoutDay(day: CustomWorkoutDay) = fitDao.upsertCustomWorkoutDay(day)
+    suspend fun getCustomWorkoutDay(dayIndex: Int): CustomWorkoutDay? = fitDao.getCustomWorkoutDay(dayIndex)
+    fun getAllCustomWorkoutDays(): Flow<List<CustomWorkoutDay>> = fitDao.getAllCustomWorkoutDays()
+    suspend fun deleteCustomWorkoutDay(dayIndex: Int) = fitDao.deleteCustomWorkoutDay(dayIndex)
 }

@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.fitlocket.data.dao.FitDao
 import com.example.fitlocket.data.model.*
 
-@Database(entities = [User::class, WeightMetric::class, MediaPost::class, ChatSession::class, WorkoutSession::class, WaterEntry::class, WeightGoal::class], version = 9, exportSchema = false)
+@Database(entities = [User::class, WeightMetric::class, MediaPost::class, ChatSession::class, WorkoutSession::class, WaterEntry::class, WeightGoal::class, FastingSession::class, CalorieEntry::class, MealPreset::class, CustomWorkoutDay::class], version = 13, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun fitDao(): FitDao
 
@@ -140,11 +140,75 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // Migration 9->10: Thêm bảng fasting_sessions cho lịch sử nhịn ăn
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS fasting_sessions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        startTime INTEGER NOT NULL,
+                        endTime INTEGER NOT NULL,
+                        modeLabel TEXT NOT NULL,
+                        fastingHours INTEGER NOT NULL,
+                        durationSeconds INTEGER NOT NULL,
+                        completed INTEGER NOT NULL DEFAULT 0
+                    )
+                """)
+            }
+        }
+
         // Migration 8->9: Thêm mục tiêu cá nhân (dailyStepGoal, dailyWaterGoalMl)
         private val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE user_table ADD COLUMN dailyStepGoal INTEGER NOT NULL DEFAULT 10000")
                 db.execSQL("ALTER TABLE user_table ADD COLUMN dailyWaterGoalMl INTEGER NOT NULL DEFAULT 2000")
+            }
+        }
+
+        // Migration 10->11: Thêm bảng calorie_entries + cột dailyCalorieGoal cho user
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE user_table ADD COLUMN dailyCalorieGoal INTEGER NOT NULL DEFAULT 2200")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS calorie_entries (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        userId INTEGER NOT NULL,
+                        amountCalories INTEGER NOT NULL,
+                        description TEXT NOT NULL DEFAULT '',
+                        mealType TEXT NOT NULL DEFAULT 'SNACK',
+                        timestamp INTEGER NOT NULL
+                    )
+                """)
+            }
+        }
+
+        // Migration 11->12: Thêm bảng meal_presets cho món ăn yêu thích
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS meal_presets (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        userId INTEGER NOT NULL,
+                        name TEXT NOT NULL,
+                        calories INTEGER NOT NULL,
+                        mealType TEXT NOT NULL DEFAULT 'SNACK',
+                        emoji TEXT NOT NULL DEFAULT '🍽️',
+                        sortOrder INTEGER NOT NULL DEFAULT 0
+                    )
+                """)
+            }
+        }
+
+        // Migration 12->13: Thêm bảng custom_workout_days cho bài tập custom
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS custom_workout_days (
+                        dayIndex INTEGER PRIMARY KEY NOT NULL,
+                        exercisesJson TEXT NOT NULL,
+                        lastModified INTEGER NOT NULL
+                    )
+                """)
             }
         }
 
@@ -155,7 +219,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "fit_locket_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                     .build()
                 INSTANCE = instance
                 instance

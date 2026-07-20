@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.livedata.observeAsState
@@ -33,7 +35,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -44,7 +50,9 @@ import com.example.fitlocket.ui.viewmodel.AiViewModel
 import com.example.fitlocket.ui.viewmodel.ChatMessage
 import com.example.fitlocket.ui.viewmodel.MessageRole
 import com.example.fitlocket.ui.viewmodel.FitViewModel
+import com.example.fitlocket.ui.viewmodel.ParsedExercise
 import com.example.fitlocket.data.model.ChatSession
+import android.widget.Toast
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,7 +67,16 @@ fun AiScreen(
     val listState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var showHistorySheet by remember { mutableStateOf(false) }
+    var inputRowBounds by remember { mutableStateOf<Rect?>(null) }
+
+    val showAppTour by fitViewModel.showAppTour.observeAsState(false)
+    val tourStep by fitViewModel.tourStep.observeAsState(1)
+
+    // Trạng thái dialog áp dụng bài tập
+    var showApplyDialog by remember { mutableStateOf(false) }
+    var showWeeklyApplyDialog by remember { mutableStateOf(false) }
 
     // Tự động phân tích khi có dữ liệu cân (nếu chưa có chat nào)
     LaunchedEffect(scaleData, user) {
@@ -67,6 +84,7 @@ fun AiScreen(
         val u = user
         if (sd != null && u != null && uiState.messages.isEmpty() && !uiState.isLoading) {
             aiViewModel.startAnalysis(
+                userName = u.name,
                 scaleData = sd,
                 userAge = u.actualAge,
                 userHeight = u.height.toInt(),
@@ -89,11 +107,12 @@ fun AiScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
         // ─── HEADER ───
         Surface(
             color = MaterialTheme.colorScheme.surface,
@@ -259,6 +278,7 @@ fun AiScreen(
                                 val u = user
                                 if (sd != null && u != null) {
                                     aiViewModel.startAnalysis(
+                                        userName = u.name,
                                         scaleData = sd,
                                         userAge = u.actualAge,
                                         userHeight = u.height.toInt(),
@@ -284,6 +304,28 @@ fun AiScreen(
                                 key = { it.id }
                             ) { message ->
                                 MessageBubble(message = message)
+                            }
+
+                            // Card đề xuất bài tập từ AI (nếu có)
+                            if (uiState.suggestedWorkoutExercises != null && uiState.suggestedWorkoutExercises!!.isNotEmpty()) {
+                                item {
+                                    WorkoutSuggestionCard(
+                                        exercises = uiState.suggestedWorkoutExercises!!,
+                                        onApply = { showApplyDialog = true },
+                                        onDismiss = { aiViewModel.dismissSuggestedWorkout() }
+                                    )
+                                }
+                            }
+
+                            // Card đề xuất lịch tập tuần từ AI (nếu có)
+                            if (uiState.suggestedWeeklyWorkouts != null && uiState.suggestedWeeklyWorkouts!!.isNotEmpty()) {
+                                item {
+                                    WeeklyWorkoutSuggestionCard(
+                                        weeklyMap = uiState.suggestedWeeklyWorkouts!!,
+                                        onApply = { showWeeklyApplyDialog = true },
+                                        onDismiss = { aiViewModel.dismissSuggestedWorkout() }
+                                    )
+                                }
                             }
 
                             if (uiState.isLoading) {
@@ -319,7 +361,10 @@ fun AiScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .onGloballyPositioned { coordinates ->
+                        inputRowBounds = coordinates.boundsInRoot()
+                    },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
@@ -328,21 +373,21 @@ fun AiScreen(
                     placeholder = {
                         Text(
                             text = "Hỏi FitBot về sức khỏe...",
-                            color = Color(0xFF666666),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 14.sp
                         )
                     },
                     modifier = Modifier.weight(1f),
                     textStyle = LocalTextStyle.current.copy(
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 14.sp
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                         cursorColor = Color(0xFF0288D1),
-                        focusedContainerColor = Color(0xFF252525),
-                        unfocusedContainerColor = Color(0xFF252525)
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
                     ),
                     shape = RoundedCornerShape(24.dp),
                     maxLines = 4,
@@ -382,6 +427,74 @@ fun AiScreen(
                 }
             }
         }
+    }
+
+    // ─── DIALOG ÁP DỤNG BÀI TẬP ───
+    if (showApplyDialog && uiState.suggestedWorkoutExercises != null) {
+        val todayOfWeek = java.time.LocalDate.now().dayOfWeek.value
+        val todayIndex = todayOfWeek - 1
+        val dayNames = listOf("Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật")
+        val todayName = dayNames.getOrElse(todayIndex) { "Hôm nay" }
+
+        WorkoutTodayConfirmationDialog(
+            exercises = uiState.suggestedWorkoutExercises!!,
+            todayName = todayName,
+            onDismiss = { showApplyDialog = false },
+            onConfirm = {
+                aiViewModel.applySuggestedWorkout(todayIndex, uiState.suggestedWorkoutExercises!!)
+                showApplyDialog = false
+                Toast.makeText(context, "✅ Đã áp dụng bài tập AI vào $todayName (Hôm nay)", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // ─── DIALOG ÁP DỤNG LỊCH TẬP TUẦN ───
+    if (showWeeklyApplyDialog && uiState.suggestedWeeklyWorkouts != null) {
+        AlertDialog(
+            onDismissRequest = { showWeeklyApplyDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    text = "⚠️ Áp dụng lịch tập cả tuần",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "Bạn có đồng ý áp dụng lịch tập trọn gói này cho toàn bộ tuần không?\n\nLưu ý: Hành động này sẽ thay thế và ghi đè hoàn toàn lịch tập hiện tại của tất cả các ngày từ Thứ hai đến Chủ nhật.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 15.sp
+                )
+            },
+            confirmButton = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    TextButton(
+                        onClick = { showWeeklyApplyDialog = false },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Hủy bỏ", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = {
+                            aiViewModel.applySuggestedWeeklyWorkout(uiState.suggestedWeeklyWorkouts!!)
+                            showWeeklyApplyDialog = false
+                            Toast.makeText(context, "✅ Đã áp dụng lịch tập mới cho cả tuần!", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C853)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1.5f)
+                    ) {
+                        Text("Chấp nhận", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        )
     }
 
     // ─── LỊCH SỬ TƯ VẤN (BOTTOM SHEET) ───
@@ -443,6 +556,28 @@ fun AiScreen(
             }
         }
     }
+
+    // ─── GAME-STYLE TOUR OVERLAY FOR STEP 3 ───
+    GameTourOverlay(
+        visible = showAppTour && tourStep == 3,
+        stepData = TourStepData(
+            stepNumber = 3,
+            totalSteps = 5,
+            emoji = "🤖",
+            title = "FitBot - Trợ lý AI",
+            description = "Trò chuyện trực tiếp với trợ lý AI. Bấm vào câu hỏi gợi ý bên dưới để FitBot tư vấn thực đơn tăng cơ lập tức.",
+            actionLabel = "🤖 Hỏi AI ngay",
+            action = {
+                aiViewModel.sendMessage("Hãy gợi ý thực đơn tăng cơ tốt nhất cho hôm nay")
+            },
+            spotlightArea = SpotlightArea.BOTTOM
+        ),
+        onNext = { fitViewModel.nextTourStep() },
+        onBack = { fitViewModel.prevTourStep() },
+        onSkip = { fitViewModel.skipTour() },
+        spotlightRect = inputRowBounds
+    )
+}
 }
 
 // ========================================================================
@@ -480,22 +615,22 @@ private fun MemberSelector(
 
             // Màu sắc animated
             val avatarColor by animateColorAsState(
-                targetValue = if (isSelected) Color(0xFF0288D1) else Color(0xFF333333),
+                targetValue = if (isSelected) Color(0xFF0288D1) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                 animationSpec = tween(350, easing = FastOutSlowInEasing),
                 label = "avatarColor"
             )
             val bgColor by animateColorAsState(
-                targetValue = if (isSelected) Color(0xFF1A3A4A) else Color(0xFF1A1A1A),
+                targetValue = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
                 animationSpec = tween(350, easing = FastOutSlowInEasing),
                 label = "bgColor"
             )
             val textColor by animateColorAsState(
-                targetValue = if (isSelected) Color.White else Color(0xFF9E9E9E),
+                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 animationSpec = tween(350, easing = FastOutSlowInEasing),
                 label = "textColor"
             )
             val borderColor by animateColorAsState(
-                targetValue = if (isSelected) Color(0xFF0288D1) else Color(0xFF333333),
+                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                 animationSpec = tween(350, easing = FastOutSlowInEasing),
                 label = "borderColor"
             )
@@ -591,20 +726,20 @@ private fun MessageBubble(message: ChatMessage) {
                 Spacer(Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp),
-                    color = Color(0xFF1E1E1E),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
-                            text = message.text,
-                            color = Color(0xFFE0E0E0),
+                            text = com.example.fitlocket.util.parseMarkdown(message.text),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 14.sp,
                             lineHeight = 21.sp
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = formatTimestamp(message.timestamp),
-                            color = Color(0xFF666666),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             fontSize = 10.sp,
                             textAlign = TextAlign.End,
                             modifier = Modifier.fillMaxWidth()
@@ -719,7 +854,7 @@ private fun TypingIndicator() {
         Spacer(Modifier.width(8.dp))
         Surface(
             shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp),
-            color = Color(0xFF1E1E1E)
+            color = MaterialTheme.colorScheme.surfaceVariant
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -831,7 +966,7 @@ private fun NoDataContent(
         if (selectedMemberName.isEmpty()) {
             // Chưa chọn thành viên hoặc chưa có thành viên nào
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1A)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -842,7 +977,7 @@ private fun NoDataContent(
                     if (hasMembers) {
                         Text(
                             text = "👤 Chọn thành viên ở phía trên",
-                            color = Color(0xFFE0E0E0),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 15.sp,
                             textAlign = TextAlign.Center,
                             lineHeight = 22.sp
@@ -850,14 +985,14 @@ private fun NoDataContent(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = "Sau đó AI sẽ phân tích lịch sử sức khỏe",
-                            color = Color(0xFF666666),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center
                         )
                     } else {
                         Text(
                             text = "👤 Chưa có thành viên nào!",
-                            color = Color(0xFFE0E0E0),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 15.sp,
                             textAlign = TextAlign.Center,
                             lineHeight = 22.sp
@@ -865,7 +1000,7 @@ private fun NoDataContent(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = "Thêm thành viên ở tab Hồ sơ trước",
-                            color = Color(0xFF666666),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center
                         )
@@ -875,7 +1010,7 @@ private fun NoDataContent(
         } else if (!hasHistory) {
             // Thành viên chưa có lịch sử cân
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1A)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -885,7 +1020,7 @@ private fun NoDataContent(
                 ) {
                     Text(
                         text = "📊 Chưa có dữ liệu cho $selectedMemberName",
-                        color = Color(0xFFE0E0E0),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 15.sp,
                         textAlign = TextAlign.Center,
                         lineHeight = 22.sp
@@ -893,7 +1028,7 @@ private fun NoDataContent(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = "Hãy cân ở tab Sức khỏe trước để AI có dữ liệu phân tích",
-                        color = Color(0xFF666666),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center
                     )
@@ -981,6 +1116,425 @@ private fun SessionCard(
                     tint = Color(0xFF666666),
                     modifier = Modifier.size(18.dp)
                 )
+            }
+        }
+    }
+}
+
+// ========================================================================
+//  WORKOUT SUGGESTION CARD
+// ========================================================================
+
+@Composable
+private fun WorkoutSuggestionCard(
+    exercises: List<ParsedExercise>,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val expanded = remember { mutableStateOf<Int?>(null) }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 40.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            // Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFFFF6F00), Color(0xFFFFB300))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("🏋️", fontSize = 14.sp)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Bài tập AI đề xuất",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "${exercises.size} động tác",
+                    color = Color(0xFFFFB300),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Danh sách bài tập
+            exercises.forEachIndexed { index, ex ->
+                val isExpanded = expanded.value == index
+
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .clickable {
+                            expanded.value = if (isExpanded) null else index
+                        }
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(ex.emoji, fontSize = 16.sp)
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ex.name,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                Row {
+                                    Text(
+                                        text = "${ex.sets} hiệp",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp
+                                    )
+                                    if (ex.reps != null) {
+                                        Text(
+                                            text = " x ${ex.reps} lần",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (ex.durationSeconds != null) {
+                                        Text(
+                                            text = " x ${ex.durationSeconds}s",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = if (isExpanded) "▲" else "▼",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 10.sp
+                            )
+                        }
+
+                        // Chi tiết mở rộng
+                        AnimatedVisibility(visible = isExpanded) {
+                            Column(modifier = Modifier.padding(top = 6.dp)) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "⏱️ Nghỉ ${ex.restSeconds}s giữa các hiệp",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp
+                                )
+                                if (ex.weightKg != null) {
+                                    Text(
+                                        text = "🏋️ Tạ: ${ex.weightKg}kg",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                if (ex.notes.isNotEmpty()) {
+                                    Text(
+                                        text = "📝 ${ex.notes}",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                ) {
+                    Text("Bỏ qua", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+                Button(
+                    onClick = onApply,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFFF6F00),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Áp dụng vào lịch tập", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+// ========================================================================
+//  WORKOUT DAY PICKER DIALOG
+// ========================================================================
+
+@Composable
+private fun WorkoutTodayConfirmationDialog(
+    exercises: List<ParsedExercise>,
+    todayName: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "⚠️ Thay đổi lịch tập hôm nay",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Bạn có đồng ý áp dụng bài tập đề xuất này vào lịch tập của Hôm nay ($todayName) không?",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Lưu ý: Hành động này sẽ thay thế hoàn toàn danh sách bài tập hiện tại của Hôm nay.",
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(16.dp))
+
+                Text(
+                    text = "Danh sách bài tập mới (${exercises.size} động tác):",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.Start)
+                )
+                Spacer(Modifier.height(6.dp))
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(exercises) { ex ->
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(ex.emoji, fontSize = 18.sp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ex.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    val repsText = if (ex.reps != null) "${ex.reps} lần" else "${ex.durationSeconds}s"
+                                    Text(
+                                        text = "${ex.sets} hiệp x $repsText",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Hủy bỏ", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Button(
+                    onClick = onConfirm,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFFF6F00)
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1.5f)
+                ) {
+                    Text("Chấp nhận", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun WeeklyWorkoutSuggestionCard(
+    weeklyMap: Map<Int, List<ParsedExercise>>,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dayNames = listOf("Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật")
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 40.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            // Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFF00C853), Color(0xFF64DD17))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("📅", fontSize = 14.sp)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Đề xuất lịch tập trọn tuần",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Tóm tắt 7 ngày
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (i in 0..6) {
+                    val dayName = dayNames[i]
+                    val exercises = weeklyMap[i] ?: emptyList()
+                    val isRest = exercises.isEmpty()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.5f))
+                            .padding(vertical = 6.dp, horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = dayName,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (isRest) "Ngày nghỉ phục hồi" else "${exercises.size} bài tập",
+                            fontSize = 12.sp,
+                            color = if (isRest) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else Color(0xFF00C853),
+                            fontWeight = if (isRest) FontWeight.Normal else FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                ) {
+                    Text("Bỏ qua", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+                Button(
+                    onClick = onApply,
+                    modifier = Modifier.weight(1.5f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF00C853),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Áp dụng cả tuần", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

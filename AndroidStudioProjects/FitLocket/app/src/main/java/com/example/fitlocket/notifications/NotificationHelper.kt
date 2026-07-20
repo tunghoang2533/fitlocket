@@ -23,6 +23,10 @@ object NotificationHelper {
     private const val GOAL_CHANNEL_NAME = "Mục tiêu đạt được"
     private const val GOAL_CHANNEL_DESC = "Thông báo khi bạn đạt mục tiêu hàng ngày"
 
+    const val FASTING_CHANNEL_ID = "fasting_reminder"
+    private const val FASTING_CHANNEL_NAME = "Nhịn ăn gián đoạn"
+    private const val FASTING_CHANNEL_DESC = "Nhắc nhở khi sắp kết thúc khung nhịn ăn"
+
     /** Rung ăn mừng: buzz-buzz (nghỉ) buzz-buzz-buzz! 🎉 */
     val GOAL_VIBRATION_PATTERN = longArrayOf(0, 200, 100, 200, 100, 300, 100, 500)
 
@@ -55,6 +59,20 @@ object NotificationHelper {
             lightColor = android.graphics.Color.GREEN
         }
         manager.createNotificationChannel(goalChannel)
+
+        // Fasting reminder channel
+        val fastingChannel = NotificationChannel(
+            FASTING_CHANNEL_ID,
+            FASTING_CHANNEL_NAME,
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = FASTING_CHANNEL_DESC
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 300, 200, 300)
+            enableLights(true)
+            lightColor = android.graphics.Color.argb(255, 255, 152, 0) // Orange
+        }
+        manager.createNotificationChannel(fastingChannel)
     }
 
     /** Xoá notification channel (khi tắt reminder). */
@@ -164,6 +182,73 @@ object NotificationHelper {
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(notificationId, notification)
+    }
+
+    /**
+     * Hiển thị notification nhắc nhở sắp kết thúc nhịn ăn.
+     */
+    fun showFastingReminder(context: Context, remainingMinutes: Long, modeLabel: String) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        createNotificationChannel(context)
+
+        val title = "🥕 Sắp kết thúc nhịn ăn!"
+        val text = "Còn $remainingMinutes phút nữa là kết thúc khung nhịn $modeLabel. " +
+                "Chuẩn bị bữa ăn lành mạnh nhé!"
+
+        val notification = NotificationCompat.Builder(context, FASTING_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(3001, notification)
+    }
+
+    /**
+     * Hiển thị notification chúc mừng hoàn thành nhịn ăn.
+     */
+    fun showFastingComplete(context: Context, hoursFasted: Long, modeLabel: String) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        createNotificationChannel(context)
+
+        val title = "🎉 Hoàn thành nhịn ăn $modeLabel!"
+        val text = "Bạn đã nhịn ăn $hoursFasted giờ. Hãy ăn uống lành mạnh để nạp năng lượng nhé! 💪"
+
+        val notification = NotificationCompat.Builder(context, FASTING_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(3002, notification)
     }
 
     /** Kiểm tra đã gửi notif cho mục tiêu hôm nay chưa (dùng SharedPreferences). */

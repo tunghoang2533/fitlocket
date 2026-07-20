@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Health Connect permissions -->
     <uses-permission android:name="android.permission.health.READ_WEIGHT" />
@@ -70,72 +72,11 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- FitLocket Widgets -->
-        <receiver
-            android:name=".widget.FitLocketWidget"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/fitlocket_widget_info" />
-        </receiver>
 
+        <!-- Fasting Reminder -->
         <receiver
-            android:name=".widget.FitLocketWidgetSmall"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/fitlocket_widget_small_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.FitLocketWidgetLarge"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/fitlocket_widget_large_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.FitLocketWidgetGreen"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/fitlocket_widget_theme_green_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.FitLocketWidgetPurple"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/fitlocket_widget_theme_purple_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.FitLocketWidgetOrange"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/fitlocket_widget_theme_orange_info" />
-        </receiver>
+            android:name=".notifications.FastingReceiver"
+            android:exported="false" />
 
         <!-- Workout Reminder -->
         <receiver

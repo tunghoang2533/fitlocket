@@ -121,6 +121,9 @@ class BleScaleManager(private val context: Context) {
     // Nhớ địa chỉ MAC của cân để chỉ nhận data từ cân, bỏ qua thiết bị khác
     private var scaleAddress: String? = null
 
+    // Cờ lưu trạng thái scan để pause/resume khi app xuống/nên background
+    private var wasScanningBeforePause = false
+
     // Coroutine scope cho debounce chốt số — tự động cancel khi scope bị huỷ
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
@@ -721,6 +724,46 @@ class BleScaleManager(private val context: Context) {
     // Extension: ByteArray → hex string
     private fun ByteArray.toHexString() = joinToString(" ") { String.format("%02X", it) }
 
+    /**
+     * Tạm dừng quét Bluetooth khi app xuống background.
+     * Lưu trạng thái để có thể resume sau.
+     * Tránh tốn pin khi app không hiển thị.
+     */
+    fun pauseScanning() {
+        wasScanningBeforePause = _isScanning.value
+        if (_isScanning.value) {
+            try {
+                scanner?.stopScan(scanCallback)
+            } catch (_: Exception) { }
+            _isScanning.value = false
+            Log.d("BleScaleManager", "Đã tạm dừng quét (app xuống background).")
+        }
+    }
+
+    /**
+     * Tiếp tục quét Bluetooth khi app lên foreground.
+     * Chỉ quét lại nếu trước khi pause đang quét.
+     */
+    fun resumeScanning() {
+        if (wasScanningBeforePause && !_isScanning.value && !isLocked) {
+            wasScanningBeforePause = false
+            // Khởi tạo lại scan với settings cũ
+            try {
+                val settings = ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .setReportDelay(0)
+                    .build()
+                scanner?.startScan(null, settings, scanCallback)
+                _isScanning.value = true
+                Log.d("BleScaleManager", "Đã tiếp tục quét (app lên foreground).")
+            } catch (e: Exception) {
+                Log.e("BleScaleManager", "Lỗi resumeScan: ${e.message}")
+            }
+        } else {
+            wasScanningBeforePause = false
+        }
+    }
+
     fun disconnect() {
         lockConfirmJob?.cancel()
         lockConfirmJob = null
@@ -730,6 +773,7 @@ class BleScaleManager(private val context: Context) {
         maxWeightSeen = 0.0
         isLocked = false
         latestProcessedData = null
+        wasScanningBeforePause = false
         stopScanning()
     }
 }

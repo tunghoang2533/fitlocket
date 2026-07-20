@@ -7,6 +7,7 @@ import com.example.fitlocket.ble.ScaleData
 import com.example.fitlocket.data.api.AiAnalysisManager
 import com.example.fitlocket.data.database.AppDatabase
 import com.example.fitlocket.data.model.ChatSession
+import com.example.fitlocket.data.model.CustomWorkoutDay
 import com.example.fitlocket.data.model.User
 import com.example.fitlocket.data.model.WeightMetric
 import com.example.fitlocket.data.repository.FitRepository
@@ -32,6 +33,11 @@ data class ChatMessage(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+data class ParsedSuggestion(
+    val singleDayExercises: List<ParsedExercise>? = null,
+    val weeklyWorkouts: Map<Int, List<ParsedExercise>>? = null
+)
+
 /** Trạng thái toàn bộ màn hình AI Chat. */
 data class AiChatState(
     val messages: List<ChatMessage> = emptyList(),
@@ -43,7 +49,10 @@ data class AiChatState(
     val selectedMemberName: String = "",
     val weightHistory: List<WeightMetric> = emptyList(),
     val members: List<User> = emptyList(),
-    val isLoadingHistory: Boolean = false
+    val isLoadingHistory: Boolean = false,
+    // Bài tập được AI đề xuất (nếu có)
+    val suggestedWorkoutExercises: List<ParsedExercise>? = null,
+    val suggestedWeeklyWorkouts: Map<Int, List<ParsedExercise>>? = null
 )
 
 class AiViewModel(application: Application) : AndroidViewModel(application) {
@@ -92,7 +101,8 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
             selectedMemberName = userName,
             messages = emptyList(),
             isLoadingHistory = true,
-            hasData = false
+            hasData = false,
+            suggestedWorkoutExercises = null
         )
         viewModelScope.launch {
             val metrics = withContext(Dispatchers.IO) {
@@ -123,10 +133,12 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
         _state.value = _state.value.copy(
             hasData = true,
             isLoading = true,
-            messages = listOf(initialAiMessage)
+            messages = listOf(initialAiMessage),
+            suggestedWorkoutExercises = null
         )
 
         val historyToSend = state.weightHistory.take(30) // gửi tối đa 30 bản ghi
+        val currentWorkouts = getCurrentWorkoutsText()
 
         aiManager.startHealthChatWithHistoryStreaming(
             userName = user.name,
@@ -134,6 +146,7 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
             userHeight = user.height.toInt(),
             userGoal = user.goal.ifEmpty { "Cải thiện sức khỏe" },
             weightHistory = historyToSend,
+            currentWorkoutsText = currentWorkouts,
             onChunk = { chunk ->
                 val msgs = _state.value.messages.toMutableList()
                 val lastIdx = msgs.lastIndex
@@ -142,15 +155,29 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
                     _state.value = _state.value.copy(messages = msgs)
                 }
             },
-            onComplete = { _ ->
-                _state.value = _state.value.copy(isLoading = false)
+            onComplete = { fullText ->
+                // Parse workout suggestion from response
+                val (cleanText, suggestion) = parseSuggestedWorkoutFromText(fullText)
+                val msgs = _state.value.messages.toMutableList()
+                val lastIdx = msgs.lastIndex
+                if (lastIdx >= 0) {
+                    msgs[lastIdx] = msgs[lastIdx].copy(text = cleanText)
+                }
+                _state.value = _state.value.copy(
+                    messages = msgs,
+                    isLoading = false,
+                    suggestedWorkoutExercises = suggestion?.singleDayExercises,
+                    suggestedWeeklyWorkouts = suggestion?.weeklyWorkouts
+                )
                 saveCurrentSession()
             },
             onError = { error ->
                 val msgs = _state.value.messages.toMutableList()
                 val lastIdx = msgs.lastIndex
                 if (lastIdx >= 0) {
-                    msgs[lastIdx] = msgs[lastIdx].copy(text = error)
+                    val currentText = msgs[lastIdx].text
+                    val newText = if (currentText.isBlank()) error else currentText
+                    msgs[lastIdx] = msgs[lastIdx].copy(text = newText)
                     _state.value = _state.value.copy(messages = msgs)
                 }
                 _state.value = _state.value.copy(isLoading = false)
@@ -196,7 +223,8 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
         _state.value = _state.value.copy(
             messages = messages,
             isLoading = false,
-            hasData = true
+            hasData = true,
+            suggestedWorkoutExercises = null
         )
     }
 
@@ -238,12 +266,15 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
         _state.value = _state.value.copy(
             messages = _state.value.messages + userMessage + pendingAiMessage,
             inputText = "",
-            isLoading = true
+            isLoading = true,
+            suggestedWorkoutExercises = null
         )
 
         viewModelScope.launch {
+            val currentWorkouts = getCurrentWorkoutsText()
             aiManager.sendFollowUpStreaming(
                 userQuestion = text,
+                currentWorkoutsText = currentWorkouts,
                 onChunk = { chunk ->
                     val msgs = _state.value.messages.toMutableList()
                     val lastIdx = msgs.lastIndex
@@ -252,15 +283,29 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
                         _state.value = _state.value.copy(messages = msgs)
                     }
                 },
-                onComplete = { _ ->
-                    _state.value = _state.value.copy(isLoading = false)
+                onComplete = { fullText ->
+                    // Parse workout suggestion from response
+                    val (cleanText, suggestion) = parseSuggestedWorkoutFromText(fullText)
+                    val msgs = _state.value.messages.toMutableList()
+                    val lastIdx = msgs.lastIndex
+                    if (lastIdx >= 0) {
+                        msgs[lastIdx] = msgs[lastIdx].copy(text = cleanText)
+                    }
+                    _state.value = _state.value.copy(
+                        messages = msgs,
+                        isLoading = false,
+                        suggestedWorkoutExercises = suggestion?.singleDayExercises,
+                        suggestedWeeklyWorkouts = suggestion?.weeklyWorkouts
+                    )
                     saveCurrentSession()
                 },
                 onError = { error ->
                     val msgs = _state.value.messages.toMutableList()
                     val lastIdx = msgs.lastIndex
                     if (lastIdx >= 0) {
-                        msgs[lastIdx] = msgs[lastIdx].copy(text = error)
+                        val currentText = msgs[lastIdx].text
+                        val newText = if (currentText.isBlank()) error else currentText
+                        msgs[lastIdx] = msgs[lastIdx].copy(text = newText)
                         _state.value = _state.value.copy(messages = msgs)
                     }
                     _state.value = _state.value.copy(isLoading = false)
@@ -271,6 +316,7 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Bắt đầu phân tích sức khỏe với dữ liệu từ cân (streaming). */
     fun startAnalysis(
+        userName: String,
         scaleData: ScaleData,
         userAge: Int,
         userHeight: Int,
@@ -283,15 +329,19 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
         _state.value = _state.value.copy(
             hasData = true,
             isLoading = true,
-            messages = listOf(initialAiMessage)
+            messages = listOf(initialAiMessage),
+            suggestedWorkoutExercises = null
         )
 
         viewModelScope.launch {
+            val currentWorkouts = getCurrentWorkoutsText()
             aiManager.startHealthChatStreaming(
+                userName = userName,
                 scaleData = scaleData,
                 userAge = userAge,
                 userHeight = userHeight,
                 userGoal = userGoal,
+                currentWorkoutsText = currentWorkouts,
                 onChunk = { chunk ->
                     val msgs = _state.value.messages.toMutableList()
                     val lastIdx = msgs.lastIndex
@@ -300,15 +350,29 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
                         _state.value = _state.value.copy(messages = msgs)
                     }
                 },
-                onComplete = { _ ->
-                    _state.value = _state.value.copy(isLoading = false)
+                onComplete = { fullText ->
+                    // Parse workout suggestion from response
+                    val (cleanText, suggestion) = parseSuggestedWorkoutFromText(fullText)
+                    val msgs = _state.value.messages.toMutableList()
+                    val lastIdx = msgs.lastIndex
+                    if (lastIdx >= 0) {
+                        msgs[lastIdx] = msgs[lastIdx].copy(text = cleanText)
+                    }
+                    _state.value = _state.value.copy(
+                        messages = msgs,
+                        isLoading = false,
+                        suggestedWorkoutExercises = suggestion?.singleDayExercises,
+                        suggestedWeeklyWorkouts = suggestion?.weeklyWorkouts
+                    )
                     saveCurrentSession()
                 },
                 onError = { error ->
                     val msgs = _state.value.messages.toMutableList()
                     val lastIdx = msgs.lastIndex
                     if (lastIdx >= 0) {
-                        msgs[lastIdx] = msgs[lastIdx].copy(text = error)
+                        val currentText = msgs[lastIdx].text
+                        val newText = if (currentText.isBlank()) error else currentText
+                        msgs[lastIdx] = msgs[lastIdx].copy(text = newText)
                         _state.value = _state.value.copy(messages = msgs)
                     }
                     _state.value = _state.value.copy(isLoading = false)
@@ -347,5 +411,197 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
     /** Đặt trạng thái hasData. */
     fun setHasData(has: Boolean) {
         _state.value = _state.value.copy(hasData = has)
+    }
+
+    // ========================================================================
+    //  WORKOUT SUGGESTION INTEGRATION
+    // ========================================================================
+
+    /**
+     * Lấy lịch tập hiện tại (từ Room DB) và định dạng thành text để gửi cho AI.
+     */
+    private suspend fun getCurrentWorkoutsText(): String {
+        return withContext(Dispatchers.IO) {
+            try {
+                val customDays = repository.getAllCustomWorkoutDays().first()
+                val customMap = customDays.associateBy { it.dayIndex }
+
+                buildString {
+                    val todayOfWeek = java.time.LocalDate.now().dayOfWeek.value
+                    val dayNames = listOf("Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật")
+                    val todayName = dayNames.getOrElse(todayOfWeek - 1) { "Thứ hai" }
+                    appendLine("Hôm nay là: $todayName.")
+                    appendLine("📋 LỊCH TẬP LUYỆN HIỆN TẠI:")
+                    for (i in 0..6) {
+                        val dayDefault = defaultWeeklyWorkouts[i]
+                        val customDay = customMap[i]
+                        val exercises = if (customDay != null && !dayDefault.isRestDay) {
+                            parseExercisesFromJson(customDay.exercisesJson)
+                        } else {
+                            dayDefault.exercises
+                        }
+                        appendLine("- ${dayDefault.dayName} (${dayDefault.title}):")
+                        if (dayDefault.isRestDay) {
+                            appendLine("  Ngày nghỉ phục hồi")
+                        } else {
+                            if (exercises.isEmpty()) {
+                                appendLine("  (Không có bài tập)")
+                            } else {
+                                exercises.forEach { ex ->
+                                    val repsText = if (ex.reps != null) "${ex.reps} lần" else "${ex.durationSeconds}s"
+                                    val weightText = if (ex.weightKg != null) " @ ${ex.weightKg}kg" else ""
+                                    appendLine("  - ${ex.emoji} ${ex.name}: ${ex.sets} hiệp x $repsText (nghỉ ${ex.restSeconds}s)$weightText")
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                ""
+            }
+        }
+    }
+
+    /**
+     * Áp dụng bài tập AI đề xuất vào một ngày cụ thể.
+     * Lưu vào Room DB (custom_workout_days).
+     */
+    fun applySuggestedWorkout(dayIndex: Int, exercises: List<ParsedExercise>) {
+        if (exercises.isEmpty() || dayIndex < 0 || dayIndex > 6) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val json = exercisesToJson(exercises)
+                repository.upsertCustomWorkoutDay(
+                    CustomWorkoutDay(dayIndex = dayIndex, exercisesJson = json)
+                )
+            }
+            // Xoá suggestion sau khi áp dụng
+            _state.value = _state.value.copy(suggestedWorkoutExercises = null)
+        }
+    }
+
+    /**
+     * Áp dụng toàn bộ lịch tập tuần do AI đề xuất.
+     */
+    fun applySuggestedWeeklyWorkout(weeklyMap: Map<Int, List<ParsedExercise>>) {
+        if (weeklyMap.isEmpty()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                weeklyMap.forEach { (dayIndex, exercises) ->
+                    val json = exercisesToJson(exercises)
+                    repository.upsertCustomWorkoutDay(
+                        CustomWorkoutDay(dayIndex = dayIndex, exercisesJson = json)
+                    )
+                }
+            }
+            dismissSuggestedWorkout()
+        }
+    }
+
+    /** Xoá đề xuất bài tập mà không lưu gì. */
+    fun dismissSuggestedWorkout() {
+        _state.value = _state.value.copy(
+            suggestedWorkoutExercises = null,
+            suggestedWeeklyWorkouts = null
+        )
+    }
+}
+
+// ========================================================================
+//  PACKAGE-LEVEL HELPERS (reused by WorkoutViewModel for survey flow)
+// ========================================================================
+
+/**
+ * Phân tích khối JSON đề xuất bài tập từ phản hồi của AI.
+ * Trả về (text_sạch, danh_sách_bài_tập_hoặc_null).
+ *
+ * Định dạng JSON ở cuối phản hồi:
+ * {"action":"suggest_workout","exercises":[...]}
+ */
+fun parseExercisesFromJsonArray(arr: org.json.JSONArray?): List<ParsedExercise> {
+    if (arr == null) return emptyList()
+    val exercises = mutableListOf<ParsedExercise>()
+    for (i in 0 until arr.length()) {
+        val obj = arr.getJSONObject(i)
+        exercises.add(
+            ParsedExercise(
+                name = obj.optString("name", "Bài tập"),
+                sets = obj.optInt("sets", 3),
+                reps = if (obj.isNull("reps")) null else obj.optInt("reps", -1).let { if (it < 0) null else it },
+                durationSeconds = if (obj.isNull("durationSeconds")) null else obj.optInt("durationSeconds", -1).let { if (it < 0) null else it },
+                restSeconds = obj.optInt("restSeconds", 60),
+                notes = obj.optString("notes", ""),
+                weightKg = if (obj.isNull("weightKg")) null else obj.optDouble("weightKg", -1.0).let { if (it < 0) null else it },
+                emoji = obj.optString("emoji", "💪"),
+                muscleGroupEmoji = obj.optString("muscleGroupEmoji", "💪")
+            )
+        )
+    }
+    return exercises
+}
+
+fun parseSuggestedWorkoutFromText(text: String): Pair<String, ParsedSuggestion?> {
+    if (text.isBlank()) return text to null
+
+    val actionMarker1 = "\"action\":\"suggest_workout\""
+    val actionMarker2 = "\"action\":\"suggest_weekly_workout\""
+    val hasAction1 = text.contains(actionMarker1)
+    val hasAction2 = text.contains(actionMarker2)
+    if (!hasAction1 && !hasAction2) return text to null
+
+    val jsonStart = if (hasAction1) text.indexOf(actionMarker1) else text.indexOf(actionMarker2)
+    if (jsonStart < 0) return text to null
+
+    // Tìm dấu { mở đầu — lùi về phía trước
+    val braceStart = text.lastIndexOf('{', jsonStart)
+    if (braceStart < 0) return text to null
+
+    // Tìm dấu } kết thúc khớp với dấu { bắt đầu bằng cách đếm số lượng ngoặc nhọn lồng nhau
+    var braceEnd = -1
+    var openBracesCount = 0
+    for (i in braceStart until text.length) {
+        if (text[i] == '{') {
+            openBracesCount++
+        } else if (text[i] == '}') {
+            openBracesCount--
+            if (openBracesCount == 0) {
+                braceEnd = i
+                break
+            }
+        }
+    }
+    if (braceEnd < 0) return text to null
+
+    // Lấy khối JSON
+    val jsonStr = text.substring(braceStart, braceEnd + 1)
+    val cleanText = text.substring(0, braceStart).trimEnd() + text.substring(braceEnd + 1).trimEnd()
+
+    return try {
+        val json = JSONObject(jsonStr)
+        val action = json.optString("action", "")
+        if (action == "suggest_workout") {
+            val exercisesArr = json.optJSONArray("exercises")
+            val exercises = parseExercisesFromJsonArray(exercisesArr)
+            cleanText to ParsedSuggestion(singleDayExercises = exercises)
+        } else if (action == "suggest_weekly_workout") {
+            val daysArr = json.optJSONArray("days")
+            val weeklyMap = mutableMapOf<Int, List<ParsedExercise>>()
+            if (daysArr != null) {
+                for (i in 0 until daysArr.length()) {
+                    val dayObj = daysArr.getJSONObject(i)
+                    val dayIndex = dayObj.optInt("dayIndex", -1)
+                    val exercisesArr = dayObj.optJSONArray("exercises")
+                    val exercises = parseExercisesFromJsonArray(exercisesArr)
+                    if (dayIndex in 0..6) {
+                        weeklyMap[dayIndex] = exercises
+                    }
+                }
+            }
+            cleanText to ParsedSuggestion(weeklyWorkouts = weeklyMap)
+        } else {
+            cleanText to null
+        }
+    } catch (_: Exception) {
+        cleanText to null
     }
 }

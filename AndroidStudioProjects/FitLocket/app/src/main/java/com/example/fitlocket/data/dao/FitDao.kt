@@ -171,6 +171,20 @@ interface FitDao {
     @Query("DELETE FROM weight_goals WHERE userId = :userId")
     suspend fun deleteWeightGoalsByUserId(userId: Int)
 
+    // ─── Fasting Sessions / Lịch sử nhịn ăn ───
+
+    @Insert
+    suspend fun insertFastingSession(session: FastingSession)
+
+    @Query("SELECT * FROM fasting_sessions WHERE startTime >= :startTime AND startTime < :endTime ORDER BY startTime DESC")
+    fun getFastingSessionsInRange(startTime: Long, endTime: Long): Flow<List<FastingSession>>
+
+    @Query("SELECT * FROM fasting_sessions ORDER BY startTime DESC")
+    fun getAllFastingSessions(): Flow<List<FastingSession>>
+
+    @Query("DELETE FROM fasting_sessions")
+    suspend fun deleteAllFastingSessions()
+
     // ─── Personal Goals / Mục tiêu cá nhân ───
 
     @Query("UPDATE user_table SET dailyStepGoal = :steps WHERE id = :userId")
@@ -178,4 +192,64 @@ interface FitDao {
 
     @Query("UPDATE user_table SET dailyWaterGoalMl = :waterMl WHERE id = :userId")
     suspend fun updateDailyWaterGoal(userId: Int, waterMl: Int)
+
+    @Query("UPDATE user_table SET dailyCalorieGoal = :calories WHERE id = :userId")
+    suspend fun updateDailyCalorieGoal(userId: Int, calories: Int)
+
+    // ─── Calorie Entries / Lịch sử calo ───
+
+    @Insert
+    suspend fun insertCalorieEntry(entry: CalorieEntry)
+
+    @Query("SELECT * FROM calorie_entries WHERE userId = :userId AND timestamp >= :startOfDay AND timestamp < :endOfDay ORDER BY timestamp ASC")
+    fun getCalorieEntriesForDay(userId: Int, startOfDay: Long, endOfDay: Long): Flow<List<CalorieEntry>>
+
+    @Query("SELECT COALESCE(SUM(amountCalories), 0) FROM calorie_entries WHERE userId = :userId AND timestamp >= :startOfDay AND timestamp < :endOfDay")
+    suspend fun getTotalCaloriesForDay(userId: Int, startOfDay: Long, endOfDay: Long): Int
+
+    @Query("SELECT * FROM calorie_entries WHERE userId = :userId ORDER BY timestamp DESC")
+    fun getAllCalorieEntries(userId: Int): Flow<List<CalorieEntry>>
+
+    @Update
+    suspend fun updateCalorieEntry(entry: CalorieEntry)
+
+    @Delete
+    suspend fun deleteCalorieEntry(entry: CalorieEntry)
+
+    @Query("DELETE FROM calorie_entries WHERE userId = :userId")
+    suspend fun deleteCalorieEntriesByUserId(userId: Int)
+
+    // ─── Meal Presets / Món ăn yêu thích ───
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMealPreset(preset: MealPreset)
+
+    @Query("SELECT * FROM meal_presets WHERE userId = :userId ORDER BY sortOrder ASC, id ASC")
+    fun getMealPresetsByUserId(userId: Int): Flow<List<MealPreset>>
+
+    @Delete
+    suspend fun deleteMealPreset(preset: MealPreset)
+
+    @Query("DELETE FROM meal_presets WHERE userId = :userId")
+    suspend fun deleteMealPresetsByUserId(userId: Int)
+
+    @Query("UPDATE meal_presets SET sortOrder = :order WHERE id = :presetId")
+    suspend fun updateMealPresetOrder(presetId: Int, order: Int)
+
+    // ─── Custom Workout Days / Bài tập custom ───
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomWorkoutDay(day: CustomWorkoutDay)
+
+    @Query("SELECT * FROM custom_workout_days WHERE dayIndex = :dayIndex")
+    suspend fun getCustomWorkoutDay(dayIndex: Int): CustomWorkoutDay?
+
+    @Query("SELECT * FROM custom_workout_days ORDER BY dayIndex ASC")
+    fun getAllCustomWorkoutDays(): Flow<List<CustomWorkoutDay>>
+
+    @Query("DELETE FROM custom_workout_days WHERE dayIndex = :dayIndex")
+    suspend fun deleteCustomWorkoutDay(dayIndex: Int)
+
+    @Query("DELETE FROM custom_workout_days")
+    suspend fun deleteAllCustomWorkoutDays()
 }

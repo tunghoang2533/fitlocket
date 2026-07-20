@@ -10,7 +10,9 @@ import com.example.fitlocket.data.database.AppDatabase
 import com.example.fitlocket.data.health.HealthSyncManager
 import com.example.fitlocket.data.model.*
 import com.example.fitlocket.data.repository.FitRepository
+import com.example.fitlocket.data.sync.FirebaseSyncManager
 import com.example.fitlocket.notifications.NotificationHelper
+import com.example.fitlocket.util.WaterGoalBus
 import com.example.fitlocket.widget.FitLocketWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -71,6 +73,17 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
     private val _stepsDistance = MutableLiveData<Double>(0.0)
     val stepsDistance: LiveData<Double> = _stepsDistance
 
+    // Theme mode settings: "SYSTEM", "LIGHT", "DARK"
+    private val _themeMode = MutableLiveData<String>("SYSTEM")
+    val themeMode: LiveData<String> = _themeMode
+
+    // ─── App Feature Tour ───
+    private val tourPrefs = application.getSharedPreferences("app_tour_prefs", android.content.Context.MODE_PRIVATE)
+    private val _showAppTour = MutableLiveData<Boolean>(false)
+    val showAppTour: LiveData<Boolean> = _showAppTour
+    private val _tourStep = MutableLiveData<Int>(1)
+    val tourStep: LiveData<Int> = _tourStep
+
     companion object {
         private const val OUTLIER_THRESHOLD = 2.5
     }
@@ -85,9 +98,33 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
 
     private var autoStopJob: kotlinx.coroutines.Job? = null
 
+    private val allUsersObserver = androidx.lifecycle.Observer<List<User>> { users ->
+        if (_selectedUserId.value == 0 && users.isNotEmpty()) {
+            _selectedUserId.value = users.first().id
+        }
+    }
+
+    private val currentUserObserver = androidx.lifecycle.Observer<User?> { u ->
+        u?.let {
+            val gender = if (it.gender == "NU") BodyGender.FEMALE else BodyGender.MALE
+            bleManager.setUserProfile(
+                heightCm = it.height,
+                age = it.actualAge,
+                gender = gender,
+                neckCm = it.neckCircumference,
+                waistCm = it.waistCircumference,
+                hipCm = it.hipCircumference
+            )
+        }
+    }
+
     init {
         val dao = AppDatabase.getDatabase(application).fitDao()
         repository = FitRepository(dao)
+
+        try {
+            FirebaseSyncManager(repository, viewModelScope)
+        } catch (_: Exception) {}
 
         // Kiểm tra Health Connect availability
         _healthConnectAvailable.value = healthSyncManager.isAvailable
@@ -140,25 +177,61 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
 
         workoutSessions = repository.allWorkoutSessions.asLiveData()
 
-        allUsers.observeForever { users ->
-            if (_selectedUserId.value == 0 && users.isNotEmpty()) {
-                _selectedUserId.value = users.first().id
-            }
-        }
+        allUsers.observeForever(allUsersObserver)
+        currentUser.observeForever(currentUserObserver)
 
-        currentUser.observeForever { u ->
-            u?.let {
-                val gender = if (it.gender == "NU") BodyGender.FEMALE else BodyGender.MALE
-                bleManager.setUserProfile(
-                    heightCm = it.height,
-                    age = it.actualAge,
-                    gender = gender,
-                    neckCm = it.neckCircumference,
-                    waistCm = it.waistCircumference,
-                    hipCm = it.hipCircumference
-                )
-            }
+        val prefs = application.getSharedPreferences("fit_locket_theme", android.content.Context.MODE_PRIVATE)
+        _themeMode.value = prefs.getString("theme_mode", "SYSTEM") ?: "SYSTEM"
+
+        val hasSeenTour = tourPrefs.getBoolean("has_seen_app_tour", false)
+        _showAppTour.value = !hasSeenTour
+        _tourStep.value = 1
+    }
+
+    // ─── Theme Mode Actions ───
+
+    fun setThemeMode(mode: String) {
+        _themeMode.value = mode
+        val context = getApplication<android.app.Application>()
+        val prefs = context.getSharedPreferences("fit_locket_theme", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putString("theme_mode", mode).apply()
+    }
+
+    // ─── App Feature Tour Actions ───
+
+    fun nextTourStep() {
+        val current = _tourStep.value ?: 1
+        if (current < 5) {
+            _tourStep.value = current + 1
+        } else {
+            completeTour()
         }
+    }
+
+    fun prevTourStep() {
+        val current = _tourStep.value ?: 1
+        if (current > 1) {
+            _tourStep.value = current - 1
+        }
+    }
+
+    fun setTourStep(step: Int) {
+        _tourStep.value = step
+    }
+
+    fun skipTour() {
+        completeTour()
+    }
+
+    fun completeTour() {
+        _showAppTour.value = false
+        tourPrefs.edit().putBoolean("has_seen_app_tour", true).apply()
+    }
+
+    fun startTour() {
+        _showAppTour.value = true
+        _tourStep.value = 1
+        tourPrefs.edit().putBoolean("has_seen_app_tour", false).apply()
     }
 
     // ─── Database Actions ───
@@ -168,7 +241,11 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveUser(user: User) = viewModelScope.launch {
-        repository.insertUser(user)
+        if (user.id > 0) {
+            repository.updateUser(user)
+        } else {
+            repository.insertUser(user)
+        }
     }
 
     fun deleteUser(user: User) = viewModelScope.launch {
@@ -359,6 +436,15 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Xuất lịch sử cân (stub – có thể mở rộng CSV/Excel sau). */
+    fun exportWeightHistory() {
+        _saveMessage.value = "📤 Tính năng xuất dữ liệu sắp ra mắt!"
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(2000)
+            _saveMessage.value = null
+        }
+    }
+
     // ================================================================
     //  HELPERS
     // ================================================================
@@ -502,15 +588,19 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.IO) {
                 repository.updateDailyStepGoal(userId, steps)
             }
+            refreshWidget()
         }
     }
 
-    /** Cập nhật mục tiêu nước uống hàng ngày. */
+    /** Cập nhật mục tiêu nước uống hàng ngày và thông báo cho WaterViewModel qua event bus. */
     fun setDailyWaterGoal(userId: Int, waterMl: Int) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 repository.updateDailyWaterGoal(userId, waterMl)
             }
+            // Thông báo cho WaterViewModel biết goal đã thay đổi
+            WaterGoalBus.notifyGoalChanged(userId, waterMl)
+            refreshWidget()
         }
     }
 
@@ -623,43 +713,103 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun loadStepsData() {
         viewModelScope.launch {
-            if (!healthSyncManager.isAvailable) {
-                refreshWidget()
-                return@launch
+            val userId = _selectedUserId.value ?: 0
+            val context = getApplication<android.app.Application>()
+            val prefs = context.getSharedPreferences("fit_locket_mock_steps", android.content.Context.MODE_PRIVATE)
+            val today = java.time.LocalDate.now()
+
+            val manualStepsToday = prefs.getLong("steps_${userId}_$today", 0L)
+
+            val steps: Long
+            val filledWeekly: Map<java.time.LocalDate, Long>
+
+            val hasPermission = healthSyncManager.hasStepsReadPermission()
+            if (healthSyncManager.isAvailable && hasPermission) {
+                val hcSteps = healthSyncManager.readTodaySteps()
+                steps = if (hcSteps > 0) hcSteps else manualStepsToday
+
+                val hcWeekly = healthSyncManager.readWeeklySteps()
+                filledWeekly = (0..6).associate { daysAgo ->
+                    val date = today.minusDays(daysAgo.toLong())
+                    date to (hcWeekly[date] ?: prefs.getLong("steps_${userId}_$date", 0L))
+                }
+            } else {
+                steps = manualStepsToday
+                filledWeekly = (0..6).associate { daysAgo ->
+                    val date = today.minusDays(daysAgo.toLong())
+                    date to prefs.getLong("steps_${userId}_$date", 0L)
+                }
             }
 
-            // Hiển thị loading indicator trước khi đọc dữ liệu
-            val context = getApplication<android.app.Application>()
             FitLocketWidget.setWidgetLoadingState(context, true)
 
-            // Đọc steps hôm nay
-            val steps = healthSyncManager.readTodaySteps()
             _todaySteps.value = steps
-
-            // Đọc steps 7 ngày và điền ngày thiếu
-            val weekly = healthSyncManager.readWeeklySteps()
-            val today = java.time.LocalDate.now()
-            val filledWeekly = (0..6).associate { daysAgo ->
-                val date = today.minusDays(daysAgo.toLong())
-                date to (weekly[date] ?: 0L)
-            }
             _weeklySteps.value = filledWeekly
 
             // Tính calo: ~0.04 calo mỗi bước (trung bình)
             val calories = (steps * 0.04).toInt().coerceAtLeast(0)
             _stepsCalories.value = calories
 
-            // Tính khoảng cách: bước × 0.75m (sải chân trung bình)
+            // Tính khoảng cách: sải chân trung bình 0.75m
             val distanceKm = (steps * 0.75) / 1000.0
             _stepsDistance.value = kotlin.math.round(distanceKm * 100) / 100.0
 
             refreshWidget()
 
-            // Kiểm tra và gửi thông báo đạt mục tiêu bước chân
+            // Kiểm tra đạt mục tiêu bước chân
             if (steps > 0) {
-                val stepGoal = currentUser.value?.dailyStepGoal ?: 10000
+                val uForStepGoal = withContext(Dispatchers.IO) {
+                    val uid = _selectedUserId.value ?: return@withContext null
+                    repository.getUserById(uid).first()
+                }
+                val stepGoal = uForStepGoal?.dailyStepGoal ?: 10000
                 if (steps >= stepGoal) {
-                    val context = getApplication<android.app.Application>()
+                    if (!NotificationHelper.hasNotifiedGoalToday(context, "steps")) {
+                        val stepsFormatted = if (steps >= 1000) "${steps / 1000},${(steps % 1000) / 100}K" else "$steps"
+                        NotificationHelper.showGoalAchievedNotification(
+                            context = context,
+                            type = "steps",
+                            value = stepsFormatted,
+                            message = "Bạn đã đi $stepsFormatted bước hôm nay — tuyệt vời!",
+                            notificationId = 2001
+                        )
+                        NotificationHelper.markGoalNotified(context, "steps")
+                    }
+                }
+            }
+            
+            FitLocketWidget.setWidgetLoadingState(context, false)
+        }
+    }
+
+    fun setManualSteps(userId: Int, steps: Long) {
+        viewModelScope.launch {
+            val context = getApplication<android.app.Application>()
+            val dateStr = java.time.LocalDate.now().toString()
+            val prefs = context.getSharedPreferences("fit_locket_mock_steps", android.content.Context.MODE_PRIVATE)
+            prefs.edit().putLong("steps_${userId}_$dateStr", steps).apply()
+
+            _todaySteps.value = steps
+
+            val today = java.time.LocalDate.now()
+            val weeklyMap = _weeklySteps.value?.toMutableMap() ?: mutableMapOf()
+            weeklyMap[today] = steps
+            _weeklySteps.value = weeklyMap
+
+            val calories = (steps * 0.04).toInt().coerceAtLeast(0)
+            _stepsCalories.value = calories
+
+            val distanceKm = (steps * 0.75) / 1000.0
+            _stepsDistance.value = kotlin.math.round(distanceKm * 100) / 100.0
+
+            refreshWidget()
+
+            if (steps > 0) {
+                val uForStepGoal = withContext(Dispatchers.IO) {
+                    repository.getUserById(userId).first()
+                }
+                val stepGoal = uForStepGoal?.dailyStepGoal ?: 10000
+                if (steps >= stepGoal) {
                     if (!NotificationHelper.hasNotifiedGoalToday(context, "steps")) {
                         val stepsFormatted = if (steps >= 1000) "${steps / 1000},${(steps % 1000) / 100}K" else "$steps"
                         NotificationHelper.showGoalAchievedNotification(
@@ -698,8 +848,12 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val calories = _stepsCalories.value ?: 0
-            val stepGoal = currentUser.value?.dailyStepGoal ?: 10000
-            val waterGoal = currentUser.value?.dailyWaterGoalMl ?: 2000
+            // Query trực tiếp user từ DB để luôn có mục tiêu mới nhất — tránh dùng currentUser stale
+            val userFromDb = withContext(Dispatchers.IO) {
+                repository.getUserById(userId).first()
+            }
+            val stepGoal = userFromDb?.dailyStepGoal ?: 10000
+            val waterGoal = userFromDb?.dailyWaterGoalMl ?: 2000
             FitLocketWidget.updateWidget(
                 context = context,
                 steps = steps,
@@ -712,8 +866,18 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun pauseBleScanning() {
+        bleManager.pauseScanning()
+    }
+
+    fun resumeBleScanning() {
+        bleManager.resumeScanning()
+    }
+
     override fun onCleared() {
-        super.onCleared()
+        allUsers.removeObserver(allUsersObserver)
+        currentUser.removeObserver(currentUserObserver)
         bleManager.disconnect()
+        super.onCleared()
     }
 }

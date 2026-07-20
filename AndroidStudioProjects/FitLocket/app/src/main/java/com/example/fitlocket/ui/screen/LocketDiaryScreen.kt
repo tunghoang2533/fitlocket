@@ -1,5 +1,9 @@
 package com.example.fitlocket.ui.screen
 
+import android.content.ContentValues
+import android.provider.MediaStore
+import android.os.Build
+import android.os.Environment
 import android.net.Uri
 import android.util.Log
 import androidx.camera.core.*
@@ -18,9 +22,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,8 +33,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -41,6 +49,8 @@ import coil.compose.AsyncImage
 import com.example.fitlocket.data.model.MediaPost
 import com.example.fitlocket.ui.viewmodel.LocketViewModel
 import com.example.fitlocket.ui.viewmodel.TimelineEntry
+import com.example.fitlocket.ui.viewmodel.FitViewModel
+import androidx.compose.runtime.livedata.observeAsState
 import java.io.File
 import java.text.SimpleDateFormat
 import java.time.Instant
@@ -51,16 +61,31 @@ import java.util.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.fitlocket.ui.theme.FitLocketTheme
+import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocketDiaryScreen(viewModel: LocketViewModel = viewModel()) {
+    val fitViewModel: FitViewModel = viewModel()
+    val showAppTour by fitViewModel.showAppTour.observeAsState(false)
+    val tourStep by fitViewModel.tourStep.observeAsState(1)
+
     val uiState by viewModel.uiState.collectAsState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showCameraSheet by remember { mutableStateOf(false) }
+    var cameraFabBounds by remember { mutableStateOf<Rect?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var editingPost by remember { mutableStateOf<MediaPost?>(null) }
     var viewingPhotoPost by remember { mutableStateOf<MediaPost?>(null) }
+
+    // Nút back vật lý: ưu tiên đóng photo viewer > camera sheet, không thoát app
+    BackHandler(enabled = viewingPhotoPost != null || showCameraSheet) {
+        when {
+            viewingPhotoPost != null -> viewingPhotoPost = null
+            showCameraSheet -> showCameraSheet = false
+        }
+    }
 
     // Dialog chọn lịch tháng đầy đủ
     if (showDatePicker) {
@@ -74,141 +99,154 @@ fun LocketDiaryScreen(viewModel: LocketViewModel = viewModel()) {
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let {
-                        val selectedDate = Instant.ofEpochMilli(it)
+                    datePickerState.selectedDateMillis?.let { millis ->
+                        val localDate = Instant.ofEpochMilli(millis)
                             .atZone(ZoneId.systemDefault())
                             .toLocalDate()
-                        viewModel.onDateSelected(selectedDate)
+                        viewModel.onDateSelected(localDate)
                     }
                     showDatePicker = false
-                }) {
-                    Text("Xác nhận", color = Color(0xFF0288D1), fontWeight = FontWeight.Bold)
-                }
+                }) { Text("OK") }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
-                    Text("Hủy")
-                }
+                TextButton(onClick = { showDatePicker = false }) { Text("Hủy") }
             }
         ) {
             DatePicker(state = datePickerState)
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = Color(0xFFE3F2FD), // Màu Sky Blue sáng
-        floatingActionButton = {
-            // Nút Camera hình tròn lớn ở chính giữa mép dưới
-            FloatingActionButton(
-                onClick = { showCameraSheet = true },
-                shape = CircleShape,
-                containerColor = Color.White,
-                contentColor = Color(0xFF0288D1),
-                modifier = Modifier
-                    .size(80.dp)
-                    .offset(y = 20.dp),
-                elevation = FloatingActionButtonDefaults.elevation(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.CameraAlt,
-                    contentDescription = "Chụp ảnh",
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-        },
-        floatingActionButtonPosition = FabPosition.Center
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = padding.calculateTopPadding())
-        ) {
-            // 1. Phần Đầu (Header) & Calendar
-            Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        val greeting = remember {
-                            val cal = Calendar.getInstance()
-                            val hour = cal.get(Calendar.HOUR_OF_DAY)
-                            when (hour) {
-                                in 5..11 -> "Chào buổi sáng ☀️"
-                                in 12..17 -> "Chào buổi chiều 🌤️"
-                                in 18..21 -> "Chào buổi tối 🌆"
-                                else -> "Chúc ngủ ngon 🌙"
-                            }
-                        }
-                        Text(
-                            text = greeting,
-                            fontSize = 32.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF01579B)
-                        )
-                        Text(
-                            text = "Ghi lại những khoảnh khắc đáng nhớ của bạn",
-                            fontSize = 14.sp,
-                            color = Color(0xFF0277BD).copy(alpha = 0.8f)
-                        )
-                    }
-                    
-                    // Nút mở lịch tháng
-                    IconButton(
-                        onClick = { showDatePicker = true },
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color(0xFFE3F2FD), // Màu Sky Blue sáng
+            floatingActionButton = {
+                if (viewingPhotoPost == null) {
+                    // Nút Camera hình tròn lớn ở chính giữa mép dưới
+                    FloatingActionButton(
+                        onClick = { showCameraSheet = true },
+                        shape = CircleShape,
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF0288D1),
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.5f))
+                            .size(80.dp)
+                            .offset(y = 20.dp)
+                            .onGloballyPositioned { coordinates ->
+                                cameraFabBounds = coordinates.boundsInRoot()
+                            },
+                        elevation = FloatingActionButtonDefaults.elevation(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.CalendarMonth,
-                            contentDescription = "Mở lịch tháng",
-                            tint = Color(0xFF0288D1)
+                            imageVector = Icons.Default.CameraAlt,
+                            contentDescription = "Chụp ảnh",
+                            modifier = Modifier.size(36.dp)
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // Thanh Lịch Tuần vuốt ngang
-                DiaryCalendarWeekRow(
-                    selectedDate = uiState.selectedDate,
-                    onDateSelected = { viewModel.onDateSelected(it) }
-                )
-            }
-
-            // 2. Phần Thân (Timeline Card trắng bo góc lớn)
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp),
-                color = Color.White,
-                tonalElevation = 2.dp
+            },
+            floatingActionButtonPosition = FabPosition.Center
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = padding.calculateTopPadding())
             ) {
-                if (uiState.timelineEntries.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize().padding(bottom = 100.dp),
-                        contentAlignment = Alignment.Center
+                // 1. Phần Đầu (Header) & Calendar
+                Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "Hôm nay bạn chưa ghi lại khoảnh khắc nào",
-                            color = Color.LightGray,
-                            fontSize = 15.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 120.dp, start = 24.dp, end = 24.dp, top = 32.dp)
-                    ) {
-                        items(uiState.timelineEntries, key = { it.id }) { entry ->
-                            TimelineEntryItem(
-                                entry = entry,
-                                onEditCaption = { post -> editingPost = post },
-                                onViewPhoto = { post -> viewingPhotoPost = post }
+                        Column {
+                            val greeting = remember {
+                                val cal = Calendar.getInstance()
+                                val hour = cal.get(Calendar.HOUR_OF_DAY)
+                                when (hour) {
+                                    in 5..11 -> "Chào buổi sáng ☀️"
+                                    in 12..17 -> "Chào buổi chiều 🌤️"
+                                    in 18..21 -> "Chào buổi tối 🌆"
+                                    else -> "Chúc ngủ ngon 🌙"
+                                }
+                            }
+                            Text(
+                                text = greeting,
+                                fontSize = 32.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF01579B)
                             )
+                            Text(
+                                text = "Ghi lại những khoảnh khắc đáng nhớ của bạn",
+                                fontSize = 14.sp,
+                                color = Color(0xFF0277BD).copy(alpha = 0.8f)
+                            )
+                        }
+                        
+                        // Nút mở lịch tháng
+                        IconButton(
+                            onClick = { showDatePicker = true },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.5f))
+                                .size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CalendarMonth,
+                                contentDescription = "Lịch tháng",
+                                tint = Color(0xFF0288D1),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    
+                    Spacer(modifier = Modifier.height(16.dp))
+                    
+                    // Danh sách ngày trong tuần dạng ngang
+                    DiaryCalendarWeekRow(
+                        selectedDate = uiState.selectedDate,
+                        onDateSelected = { date -> viewModel.onDateSelected(date) }
+                    )
+                }
+
+                // 2. Nội dung chính: Danh sách các bài đăng (Timeline)
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp),
+                    color = Color.White,
+                    tonalElevation = 2.dp
+                ) {
+                    if (uiState.timelineEntries.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 100.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "Chưa có khoảnh khắc nào được lưu",
+                                    color = Color(0xFF0288D1).copy(alpha = 0.5f),
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Hãy chụp bức ảnh đầu tiên ngay hôm nay!",
+                                    color = Color(0xFF0288D1).copy(alpha = 0.4f),
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 120.dp, start = 24.dp, end = 24.dp, top = 32.dp)
+                        ) {
+                            items(uiState.timelineEntries, key = { it.id }) { entry ->
+                                TimelineEntryItem(
+                                    entry = entry,
+                                    onEditCaption = { post -> editingPost = post },
+                                    onViewPhoto = { post -> viewingPhotoPost = post }
+                                )
+                            }
                         }
                     }
                 }
@@ -217,9 +255,14 @@ fun LocketDiaryScreen(viewModel: LocketViewModel = viewModel()) {
 
         // ─── PHOTO VIEWER OVERLAY ───
         viewingPhotoPost?.let { post ->
+            val emojiPattern = remember { Regex("""^\[(.*?)]\s*(.*)$""") }
+            val matchResult = remember(post.caption) { emojiPattern.find(post.caption) }
+            val displayCaption = matchResult?.groups?.get(2)?.value ?: post.caption
+            val emoji = matchResult?.groups?.get(1)?.value ?: ""
+            val captionText = if (emoji.isNotEmpty() && emoji != "📸") "$emoji $displayCaption" else displayCaption
             PhotoViewerOverlay(
                 imagePath = post.imagePath,
-                caption = post.caption.ifEmpty { "Ghi lại khoảnh khắc" },
+                caption = captionText.ifEmpty { "Ghi lại khoảnh khắc" },
                 timestamp = post.timestamp,
                 onDismiss = { viewingPhotoPost = null }
             )
@@ -227,10 +270,15 @@ fun LocketDiaryScreen(viewModel: LocketViewModel = viewModel()) {
 
         // ─── DIALOG SỬA CAPTION ───
         editingPost?.let { post ->
+            val emojiPattern = remember { Regex("""^\[(.*?)]\s*(.*)$""") }
+            val matchResult = remember(post.caption) { emojiPattern.find(post.caption) }
+            val displayCaption = matchResult?.groups?.get(2)?.value ?: post.caption
+            val emoji = matchResult?.groups?.get(1)?.value ?: "📸"
             EditCaptionDialog(
-                currentCaption = post.caption,
+                currentCaption = displayCaption,
                 onSave = { newCaption ->
-                    viewModel.editPostCaption(post.id, newCaption)
+                    val finalCaption = "[$emoji] $newCaption"
+                    viewModel.editPostCaption(post.id, finalCaption)
                     editingPost = null
                 },
                 onDismiss = { editingPost = null }
@@ -249,9 +297,28 @@ fun LocketDiaryScreen(viewModel: LocketViewModel = viewModel()) {
                 )
             }
         }
-    }
 
-    // (Không còn dialog chi tiết cân nặng — lịch sử cân ở tab Sức khỏe)
+        // ─── GAME-STYLE TOUR OVERLAY FOR STEP 2 ───
+        GameTourOverlay(
+            visible = showAppTour && tourStep == 2,
+            stepData = TourStepData(
+                stepNumber = 2,
+                totalSteps = 5,
+                emoji = "📸",
+                title = "Nhật ký hình thể",
+                description = "Nhấn vào nút Máy ảnh bên dưới để bắt đầu chụp ảnh vóc dáng hoặc bữa ăn và lưu nhật ký.",
+                actionLabel = "📷 Chụp thử!",
+                action = {
+                    showCameraSheet = true
+                },
+                spotlightArea = SpotlightArea.BOTTOM_RIGHT
+            ),
+            onNext = { fitViewModel.nextTourStep() },
+            onBack = { fitViewModel.prevTourStep() },
+            onSkip = { fitViewModel.skipTour() },
+            spotlightRect = cameraFabBounds
+        )
+    }
 }
 
 @Composable
@@ -282,7 +349,7 @@ fun DiaryCalendarWeekRow(selectedDate: LocalDate, onDateSelected: (LocalDate) ->
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Text(
-                    text = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale("vi")).uppercase(),
+                    text = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.forLanguageTag("vi")).uppercase(),
                     fontSize = 11.sp,
                     color = if (isSelected) Color.White else Color(0xFF0277BD).copy(alpha = 0.6f),
                     fontWeight = FontWeight.Bold
@@ -344,16 +411,22 @@ fun TimelineEntryItem(
         Spacer(modifier = Modifier.width(16.dp))
 
         // Nội dung: Emoji, Caption và Thumbnail
+        val captionRaw = photo.post.caption
+        val emojiPattern = remember { Regex("""^\[(.*?)]\s*(.*)$""") }
+        val matchResult = remember(captionRaw) { emojiPattern.find(captionRaw) }
+        val emoji = matchResult?.groups?.get(1)?.value ?: "📸"
+        val displayCaption = matchResult?.groups?.get(2)?.value ?: captionRaw
+
         Row(
             modifier = Modifier
                 .weight(1f)
                 .padding(vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("📸", fontSize = 24.sp)
+            Text(emoji, fontSize = 24.sp)
             Spacer(modifier = Modifier.width(12.dp))
             Text(
-                text = photo.post.caption.ifEmpty { "Ghi lại khoảnh khắc" },
+                text = displayCaption.ifEmpty { "Ghi lại khoảnh khắc" },
                 modifier = Modifier
                     .weight(1f)
                     .clickable { onEditCaption(photo.post) },
@@ -388,64 +461,71 @@ private fun PhotoViewerOverlay(
     val timeFormat = remember { SimpleDateFormat("HH:mm · dd/MM/yyyy", Locale.getDefault()) }
     val timeString = remember(timestamp) { timeFormat.format(Date(timestamp)) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.Center
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false
+        )
     ) {
-        // Photo full-screen
-        AsyncImage(
-            model = imagePath,
-            contentDescription = caption,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(onClick = onDismiss), // Chặn click từ Box khi click vào ảnh? Không, clickable ở Box sẽ bắt. Thêm clickable riêng để override.
-            contentScale = ContentScale.Fit
-        )
-
-        // Close button — top-right
-        IconButton(
-            onClick = onDismiss,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(16.dp)
-                .size(44.dp)
-                .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                .background(Color.Black)
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Default.Close,
-                contentDescription = "Đóng",
-                tint = Color.White,
-                modifier = Modifier.size(24.dp)
+            // Photo full-screen
+            AsyncImage(
+                model = imagePath,
+                contentDescription = caption,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(onClick = onDismiss), // Chặn click từ Box khi click vào ảnh? Không, clickable ở Box sẽ bắt. Thêm clickable riêng để override.
+                contentScale = ContentScale.Fit
             )
-        }
 
-        // Info bar — bottom
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
-            color = Color.Black.copy(alpha = 0.6f)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Close button — top-right
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+                    .size(44.dp)
+                    .background(Color.Black.copy(alpha = 0.5f), CircleShape)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = caption,
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = timeString,
-                        color = Color.White.copy(alpha = 0.6f),
-                        fontSize = 12.sp
-                    )
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Đóng",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            // Info bar — bottom
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+                color = Color.Black.copy(alpha = 0.6f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = caption,
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = timeString,
+                            color = Color.White.copy(alpha = 0.6f),
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
         }
@@ -469,7 +549,7 @@ private fun EditCaptionDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            color = Color(0xFF1E1E1E),
+            color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -481,7 +561,7 @@ private fun EditCaptionDialog(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "Chỉnh sửa mô tả",
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -493,17 +573,17 @@ private fun EditCaptionDialog(
                     onValueChange = { text = it },
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                         focusedBorderColor = Color(0xFF0288D1),
-                        unfocusedBorderColor = Color(0xFF424242),
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                         focusedLabelColor = Color(0xFF0288D1),
-                        unfocusedLabelColor = Color.Gray,
+                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         cursorColor = Color(0xFF0288D1)
                     ),
                     singleLine = false,
                     maxLines = 3,
-                    placeholder = { Text("Nhập mô tả...", color = Color.Gray) }
+                    placeholder = { Text("Nhập mô tả...", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)) }
                 )
 
                 Spacer(Modifier.height(20.dp))
@@ -516,7 +596,7 @@ private fun EditCaptionDialog(
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f).height(44.dp),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Gray),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                         border = BorderStroke(1.dp, Color(0xFF424242))
                     ) { Text("Huỷ") }
 
@@ -547,27 +627,72 @@ fun CameraViewContent(viewModel: LocketViewModel, onDone: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView = remember { PreviewView(context) }
     val imageCapture = remember { ImageCapture.Builder().build() }
+    var lensFacing by remember { mutableStateOf(CameraSelector.LENS_FACING_BACK) }
 
-    LaunchedEffect(Unit) {
-        val cameraProvider = ProcessCameraProvider.getInstance(context).get()
-        val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
-        cameraProvider.unbindAll()
-        cameraProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
+    val cameraSelector = remember(lensFacing) {
+        CameraSelector.Builder()
+            .requireLensFacing(lensFacing)
+            .build()
+    }
+
+    // Dùng DisposableEffect để tự động unbind camera khi composable bị dispose
+    // (tránh leak camera resource khi ModalBottomSheet đóng/mở lại)
+    DisposableEffect(cameraSelector) {
+        var cameraProvider: ProcessCameraProvider? = null
+        try {
+            cameraProvider = ProcessCameraProvider.getInstance(context).get()
+            val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+            cameraProvider.unbindAll()
+            cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview, imageCapture)
+        } catch (_: Exception) { }
+
+        onDispose {
+            cameraProvider?.unbindAll()
+        }
     }
 
     Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(20.dp)) {
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(Color.DarkGray)) {
             AndroidView({ previewView }, Modifier.fillMaxSize())
             if (uiState.capturedImageUri == null) {
+                // Nút chụp ảnh
                 IconButton(
                     onClick = {
-                        val file = File(viewModel.getOutputDirectory(), "${System.currentTimeMillis()}.jpg")
+                        var tempFile: File? = null
+                        val outputOptions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val contentValues = ContentValues().apply {
+                                put(MediaStore.MediaColumns.DISPLAY_NAME, "fitlocket_${System.currentTimeMillis()}.jpg")
+                                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                                put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/FitLocket")
+                            }
+                            ImageCapture.OutputFileOptions.Builder(
+                                context.contentResolver,
+                                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                contentValues
+                            ).build()
+                        } else {
+                            val picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                            val fitLocketDir = File(picturesDir, "FitLocket").apply { mkdirs() }
+                            val file = File(fitLocketDir, "fitlocket_${System.currentTimeMillis()}.jpg")
+                            tempFile = file
+                            ImageCapture.OutputFileOptions.Builder(file).build()
+                        }
+
                         imageCapture.takePicture(
-                            ImageCapture.OutputFileOptions.Builder(file).build(),
+                            outputOptions,
                             ContextCompat.getMainExecutor(context),
                             object : ImageCapture.OnImageSavedCallback {
-                                override fun onImageSaved(output: ImageCapture.OutputFileResults) =
-                                    viewModel.onImageCaptured(Uri.fromFile(file))
+                                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                    val uri = output.savedUri ?: tempFile?.let { file ->
+                                        android.media.MediaScannerConnection.scanFile(
+                                            context,
+                                            arrayOf(file.absolutePath),
+                                            arrayOf("image/jpeg")
+                                        ) { _, _ -> }
+                                        Uri.fromFile(file)
+                                    }
+                                    uri?.let { viewModel.onImageCaptured(it) }
+                                }
                                 override fun onError(e: ImageCaptureException) {}
                             }
                         )
@@ -575,6 +700,29 @@ fun CameraViewContent(viewModel: LocketViewModel, onDone: () -> Unit) {
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp).size(75.dp).background(Color.White, CircleShape)
                 ) {
                     Icon(Icons.Default.CameraAlt, null, tint = Color.Black, modifier = Modifier.size(32.dp))
+                }
+
+                // Nút xoay camera
+                IconButton(
+                    onClick = {
+                        lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                            CameraSelector.LENS_FACING_FRONT
+                        } else {
+                            CameraSelector.LENS_FACING_BACK
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(bottom = 44.dp, end = 24.dp)
+                        .size(50.dp)
+                        .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FlipCameraAndroid,
+                        contentDescription = "Xoay camera",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
             } else {
                 Box(Modifier.fillMaxSize()) {
@@ -600,6 +748,63 @@ fun CameraViewContent(viewModel: LocketViewModel, onDone: () -> Unit) {
         }
         Spacer(modifier = Modifier.height(20.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // Chọn emoji cảm xúc
+            var showEmojiMenu by remember { mutableStateOf(false) }
+            val emojis = listOf("📸", "😊", "🥰", "🤩", "💪", "🥗", "🍕", "😴", "😭", "😡")
+            
+            Box {
+                IconButton(
+                    onClick = { showEmojiMenu = true },
+                    modifier = Modifier
+                        .size(56.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = CircleShape
+                        )
+                ) {
+                    Text(text = uiState.selectedEmoji, fontSize = 24.sp)
+                }
+                
+                DropdownMenu(
+                    expanded = showEmojiMenu,
+                    onDismissRequest = { showEmojiMenu = false },
+                    modifier = Modifier.background(MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(modifier = Modifier.padding(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            emojis.take(5).forEach { emoji ->
+                                Text(
+                                    text = emoji,
+                                    fontSize = 24.sp,
+                                    modifier = Modifier
+                                        .clickable {
+                                            viewModel.onEmojiSelected(emoji)
+                                            showEmojiMenu = false
+                                        }
+                                        .padding(8.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            emojis.drop(5).take(5).forEach { emoji ->
+                                Text(
+                                    text = emoji,
+                                    fontSize = 24.sp,
+                                    modifier = Modifier
+                                        .clickable {
+                                            viewModel.onEmojiSelected(emoji)
+                                            showEmojiMenu = false
+                                        }
+                                        .padding(8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+
             OutlinedTextField(
                 value = uiState.currentCaption,
                 onValueChange = { viewModel.onCaptionChange(it) },
@@ -613,7 +818,7 @@ fun CameraViewContent(viewModel: LocketViewModel, onDone: () -> Unit) {
                 enabled = uiState.capturedImageUri != null,
                 modifier = Modifier.size(56.dp)
             ) {
-                Icon(Icons.Default.Send, null)
+                Icon(Icons.AutoMirrored.Filled.Send, null)
             }
         }
     }

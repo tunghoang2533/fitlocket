@@ -67,8 +67,7 @@ object ReminderScheduler {
         alarmManager.cancel(pendingIntent)
         pendingIntent.cancel()
 
-        // Xoá channel
-        NotificationHelper.deleteNotificationChannel(context)
+        // KHÔNG xoá channel — giữ nguyên để các notification khác (như goal achievement) vẫn hoạt động
 
         // Lưu trạng thái đã tắt
         val prefs = context.getSharedPreferences(ReminderReceiver.PREFS_NAME, Context.MODE_PRIVATE)

@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.ksp)
     alias(libs.plugins.kotlin.compose)
+    id("com.google.gms.google-services")
 }
 
 android {
@@ -12,7 +13,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.fitlocket"
+        applicationId = "com.tunghoang.fitlocket"
         minSdk = 28
         targetSdk = 35
         versionCode = 1
@@ -116,6 +117,12 @@ dependencies {
 
     // Health Connect
     implementation(libs.androidx.health.connect.client)
+
+    // Firebase
+    implementation(platform("com.google.firebase:firebase-bom:33.1.0"))
+    implementation("com.google.firebase:firebase-auth-ktx")
+    implementation("com.google.firebase:firebase-firestore-ktx")
+    implementation("com.google.firebase:firebase-storage-ktx")
 
     // Testing
     testImplementation(libs.junit)

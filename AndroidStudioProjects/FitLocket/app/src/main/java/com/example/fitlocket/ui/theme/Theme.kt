@@ -22,6 +22,7 @@ import androidx.core.view.WindowCompat
 //  CUSTOM COLOR PALETTE (app-specific, not in Material3 spec)
 // ============================================================================
 data class FitLocketColors(
+    val isDark: Boolean = false,
     // Status colors
     val success: Color = Green500,
     val warning: Color = WarningAmber,
@@ -70,6 +71,7 @@ data class FitLocketColors(
 
 // Light variant of custom colors
 private val LightFitLocketColors = FitLocketColors(
+    isDark = false,
     success = Green500,
     warning = WarningAmber,
     info = InfoBlue,
@@ -90,6 +92,7 @@ private val LightFitLocketColors = FitLocketColors(
 
 // Dark variant of custom colors
 private val DarkFitLocketColors = FitLocketColors(
+    isDark = true,
     success = Green500,
     warning = WarningAmber,
     info = InfoBlue,
