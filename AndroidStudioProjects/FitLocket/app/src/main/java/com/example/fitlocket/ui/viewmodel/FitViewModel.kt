@@ -1,7 +1,8 @@
 package com.example.fitlocket.ui.viewmodel
 
 import android.app.Application
-import androidx.lifecycle.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.fitlocket.ble.BodyGender
 import com.example.fitlocket.ble.BleScaleManager
 import com.example.fitlocket.ble.BleStatus
@@ -9,113 +10,63 @@ import com.example.fitlocket.ble.ScaleData
 import com.example.fitlocket.data.database.AppDatabase
 import com.example.fitlocket.data.health.HealthSyncManager
 import com.example.fitlocket.data.model.*
+import com.example.fitlocket.data.repository.FirestoreRepository
 import com.example.fitlocket.data.repository.FitRepository
 import com.example.fitlocket.data.sync.FirebaseSyncManager
 import com.example.fitlocket.notifications.NotificationHelper
 import com.example.fitlocket.util.WaterGoalBus
 import com.example.fitlocket.widget.FitLocketWidget
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-/** Dữ liệu cần xác nhận khi cân nặng bất thường. */
-data class PendingWeightConfirmation(
-    val metric: WeightMetric,
-    val rawWeight: Double,
-    val lastWeight: Double?,
-    val diff: Double,
-    val memberName: String
+data class FitUiState(
+    val allUsers: List<User> = emptyList(),
+    val currentUser: User? = null,
+    val selectedUserId: Int = 0,
+    val weightMetrics: List<WeightMetric> = emptyList(),
+    val posts: List<MediaPost> = emptyList(),
+    val workoutSessions: List<WorkoutSession> = emptyList(),
+    val currentScaleData: ScaleData? = null,
+    val isBleScanning: Boolean = false,
+    val bleStatus: BleStatus = BleStatus.IDLE,
+    val healthConnectEnabled: Boolean = false,
+    val healthConnectAvailable: Boolean = false,
+    val healthSyncMessage: String? = null,
+    val todaySteps: Long = 0L,
+    val weeklySteps: Map<java.time.LocalDate, Long> = emptyMap(),
+    val stepsCalories: Int = 0,
+    val stepsDistance: Double = 0.0,
+    val themeMode: String = "SYSTEM",
+    val showAppTour: Boolean = false,
+    val tourStep: Int = 1,
+    val saveMessage: String? = null,
+    val pendingConfirmation: PendingWeightConfirmation? = null,
+    val isLoading: Boolean = true
 )
 
 class FitViewModel(application: Application) : AndroidViewModel(application) {
     private lateinit var repository: FitRepository
     private val bleManager = BleScaleManager(application)
     val healthSyncManager = HealthSyncManager(application)
+    private var firebaseSyncManager: FirebaseSyncManager? = null
+    private val firestoreRepo = FirestoreRepository()
 
-    // ─── Multi-user / Thành viên ───
-    lateinit var allUsers: LiveData<List<User>>
-    lateinit var currentUser: LiveData<User?>
+    private val _uiState = MutableStateFlow(FitUiState())
+    val uiState: StateFlow<FitUiState> = _uiState.asStateFlow()
 
-    private val _selectedUserId = MutableLiveData(0)
-    val selectedUserId: LiveData<Int> = _selectedUserId
-
-    lateinit var weightMetrics: LiveData<List<WeightMetric>>
-    lateinit var posts: LiveData<List<MediaPost>>
-    lateinit var workoutSessions: LiveData<List<WorkoutSession>>
-
-    // Bluetooth Scale Data
-    val currentScaleData = bleManager.scaleData.asLiveData()
-    val isBleScanning = bleManager.isScanning.asLiveData()
-    val bleStatus = bleManager.status.asLiveData()
-
-    // Health Connect state
-    private val _healthConnectEnabled = MutableLiveData(false)
-    val healthConnectEnabled: LiveData<Boolean> = _healthConnectEnabled
-
-    private val _healthConnectAvailable = MutableLiveData(false)
-    val healthConnectAvailable: LiveData<Boolean> = _healthConnectAvailable
-
-    private val _healthSyncMessage = MutableLiveData<String?>()
-    val healthSyncMessage: LiveData<String?> = _healthSyncMessage
-
-    // ─── Steps & Activity Tracking ───
-    private val _todaySteps = MutableLiveData<Long>(0L)
-    val todaySteps: LiveData<Long> = _todaySteps
-
-    private val _weeklySteps = MutableLiveData<Map<java.time.LocalDate, Long>>(emptyMap())
-    val weeklySteps: LiveData<Map<java.time.LocalDate, Long>> = _weeklySteps
-
-    private val _stepsCalories = MutableLiveData<Int>(0)
-    val stepsCalories: LiveData<Int> = _stepsCalories
-
-    private val _stepsDistance = MutableLiveData<Double>(0.0)
-    val stepsDistance: LiveData<Double> = _stepsDistance
-
-    // Theme mode settings: "SYSTEM", "LIGHT", "DARK"
-    private val _themeMode = MutableLiveData<String>("SYSTEM")
-    val themeMode: LiveData<String> = _themeMode
-
-    // ─── App Feature Tour ───
-    private val tourPrefs = application.getSharedPreferences("app_tour_prefs", android.content.Context.MODE_PRIVATE)
-    private val _showAppTour = MutableLiveData<Boolean>(false)
-    val showAppTour: LiveData<Boolean> = _showAppTour
-    private val _tourStep = MutableLiveData<Int>(1)
-    val tourStep: LiveData<Int> = _tourStep
-
-    companion object {
-        private const val OUTLIER_THRESHOLD = 2.5
-    }
+    private val _selectedUserId = MutableStateFlow(0)
 
     private var lastSavedWeight: Double = 0.0
     private var hasSavedCurrent: Boolean = false
-    private val _saveMessage = MutableLiveData<String?>()
-    val saveMessage: LiveData<String?> = _saveMessage
-
-    private val _pendingConfirmation = MutableLiveData<PendingWeightConfirmation?>()
-    val pendingConfirmation: LiveData<PendingWeightConfirmation?> = _pendingConfirmation
-
     private var autoStopJob: kotlinx.coroutines.Job? = null
 
-    private val allUsersObserver = androidx.lifecycle.Observer<List<User>> { users ->
-        if (_selectedUserId.value == 0 && users.isNotEmpty()) {
-            _selectedUserId.value = users.first().id
-        }
-    }
+    private val tourPrefs = application.getSharedPreferences("app_tour_prefs", android.content.Context.MODE_PRIVATE)
 
-    private val currentUserObserver = androidx.lifecycle.Observer<User?> { u ->
-        u?.let {
-            val gender = if (it.gender == "NU") BodyGender.FEMALE else BodyGender.MALE
-            bleManager.setUserProfile(
-                heightCm = it.height,
-                age = it.actualAge,
-                gender = gender,
-                neckCm = it.neckCircumference,
-                waistCm = it.waistCircumference,
-                hipCm = it.hipCircumference
-            )
-        }
+    companion object {
+        private const val OUTLIER_THRESHOLD = 2.5
     }
 
     init {
@@ -123,667 +74,491 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
         repository = FitRepository(dao)
 
         try {
-            FirebaseSyncManager(repository, viewModelScope)
+            firebaseSyncManager = FirebaseSyncManager(repository, viewModelScope, application)
         } catch (e: Exception) {
             android.util.Log.e("FitViewModel", "Failed to initialize FirebaseSyncManager", e)
         }
 
-        // Kiểm tra Health Connect availability
-        _healthConnectAvailable.value = healthSyncManager.isAvailable
+        _uiState.update { it.copy(
+            healthConnectAvailable = healthSyncManager.isAvailable
+        ) }
+
         if (healthSyncManager.isAvailable) {
             viewModelScope.launch {
-                _healthConnectEnabled.value = healthSyncManager.hasAllPermissions()
+                val enabled = healthSyncManager.hasAllPermissions()
+                _uiState.update { it.copy(healthConnectEnabled = enabled) }
             }
         }
 
-        allUsers = repository.allUsers.asLiveData()
-
-        currentUser = MediatorLiveData<User?>().apply {
-            var lastId = 0
-            var lastUsers = listOf<User>()
-            addSource(_selectedUserId) { id ->
-                lastId = id
-                value = if (id <= 0) null else lastUsers.find { it.id == id }
-            }
-            addSource(allUsers) { users ->
-                lastUsers = users
-                value = users.find { it.id == lastId }
-            }
-        }
-
-        weightMetrics = MediatorLiveData<List<WeightMetric>>().apply {
-            var lastId = 0
-            var lastAll = listOf<WeightMetric>()
-            addSource(_selectedUserId) { id ->
-                lastId = id
-                value = if (id > 0) lastAll.filter { it.userId == id } else lastAll
-            }
-            addSource(repository.allWeightMetrics.asLiveData()) { all ->
-                lastAll = all
-                value = if (lastId > 0) all.filter { it.userId == lastId } else all
-            }
-        }
-
-        posts = MediatorLiveData<List<MediaPost>>().apply {
-            var lastId = 0
-            var lastAll = listOf<MediaPost>()
-            addSource(_selectedUserId) { id ->
-                lastId = id
-                value = if (id > 0) lastAll.filter { it.userId == id } else lastAll
-            }
-            addSource(repository.allPosts.asLiveData()) { all ->
-                lastAll = all
-                value = if (lastId > 0) all.filter { it.userId == lastId } else all
+        // Observe users + selected user
+        viewModelScope.launch {
+            combine(
+                repository.allUsers,
+                _selectedUserId
+            ) { users, selectedId ->
+                if (users.isEmpty()) {
+                    repository.insertUser(
+                        User(name = "Tôi", height = 170.0, actualAge = 25, gender = "NAM", goal = "Cải thiện sức khỏe")
+                    )
+                }
+                val activeUser = users.find { it.id == selectedId } ?: users.firstOrNull()
+                if (activeUser != null && _selectedUserId.value != activeUser.id) {
+                    _selectedUserId.value = activeUser.id
+                }
+                Triple(users, activeUser, activeUser?.id ?: selectedId)
+            }.collect { (users, current, selectedId) ->
+                _uiState.update { it.copy(
+                    allUsers = users,
+                    currentUser = current,
+                    selectedUserId = selectedId,
+                    isLoading = false
+                ) }
+                // Send user profile to BLE when user changes
+                current?.let { user ->
+                    val gender = if (user.gender == "NU") BodyGender.FEMALE else BodyGender.MALE
+                    bleManager.setUserProfile(
+                        heightCm = user.height,
+                        age = user.actualAge,
+                        gender = gender,
+                        neckCm = user.neckCircumference,
+                        waistCm = user.waistCircumference,
+                        hipCm = user.hipCircumference
+                    )
+                }
             }
         }
 
-        workoutSessions = repository.allWorkoutSessions.asLiveData()
+        // Observe weight metrics for selected user
+        viewModelScope.launch {
+            _selectedUserId.collectLatest { userId ->
+                if (userId > 0) {
+                    repository.getWeightMetricsByUserId(userId).collect { metrics ->
+                        _uiState.update { it.copy(weightMetrics = metrics) }
+                    }
+                }
+            }
+        }
 
-        allUsers.observeForever(allUsersObserver)
-        currentUser.observeForever(currentUserObserver)
+        // Observe posts for selected user
+        viewModelScope.launch {
+            _selectedUserId.collectLatest { userId ->
+                if (userId > 0) {
+                    repository.getPostsByUserId(userId).collect { posts ->
+                        _uiState.update { it.copy(posts = posts) }
+                    }
+                }
+            }
+        }
 
+        // Observe workout sessions
+        viewModelScope.launch {
+            repository.allWorkoutSessions.collect { sessions ->
+                _uiState.update { it.copy(workoutSessions = sessions) }
+            }
+        }
+
+        // Observe BLE data
+        viewModelScope.launch {
+            combine(
+                bleManager.scaleData,
+                bleManager.isScanning,
+                bleManager.status
+            ) { data, scanning, status ->
+                Triple(data, scanning, status)
+            }.collect { (data, scanning, status) ->
+                _uiState.update { it.copy(
+                    currentScaleData = data,
+                    isBleScanning = scanning,
+                    bleStatus = status
+                ) }
+            }
+        }
+
+        // Theme
         val prefs = application.getSharedPreferences("fit_locket_theme", android.content.Context.MODE_PRIVATE)
-        _themeMode.value = prefs.getString("theme_mode", "SYSTEM") ?: "SYSTEM"
+        val themeMode = prefs.getString("theme_mode", "SYSTEM") ?: "SYSTEM"
+        _uiState.update { it.copy(themeMode = themeMode) }
 
+        // Tour
         val hasSeenTour = tourPrefs.getBoolean("has_seen_app_tour", false)
-        _showAppTour.value = !hasSeenTour
-        _tourStep.value = 1
+        _uiState.update { it.copy(showAppTour = !hasSeenTour, tourStep = 1) }
     }
 
-    // ─── Theme Mode Actions ───
-
+    // ─── Theme ───
     fun setThemeMode(mode: String) {
-        _themeMode.value = mode
+        _uiState.update { it.copy(themeMode = mode) }
         val context = getApplication<android.app.Application>()
         val prefs = context.getSharedPreferences("fit_locket_theme", android.content.Context.MODE_PRIVATE)
         prefs.edit().putString("theme_mode", mode).apply()
     }
 
-    // ─── App Feature Tour Actions ───
-
+    // ─── Tour ───
     fun nextTourStep() {
-        val current = _tourStep.value ?: 1
+        val current = _uiState.value.tourStep
         if (current < 5) {
-            _tourStep.value = current + 1
+            _uiState.update { it.copy(tourStep = current + 1) }
         } else {
             completeTour()
         }
     }
 
     fun prevTourStep() {
-        val current = _tourStep.value ?: 1
+        val current = _uiState.value.tourStep
         if (current > 1) {
-            _tourStep.value = current - 1
+            _uiState.update { it.copy(tourStep = current - 1) }
         }
     }
 
     fun setTourStep(step: Int) {
-        _tourStep.value = step
+        _uiState.update { it.copy(tourStep = step) }
     }
 
-    fun skipTour() {
-        completeTour()
-    }
+    fun skipTour() { completeTour() }
 
     fun completeTour() {
-        _showAppTour.value = false
+        _uiState.update { it.copy(showAppTour = false) }
         tourPrefs.edit().putBoolean("has_seen_app_tour", true).apply()
     }
 
     fun startTour() {
-        _showAppTour.value = true
-        _tourStep.value = 1
+        _uiState.update { it.copy(showAppTour = true, tourStep = 1) }
         tourPrefs.edit().putBoolean("has_seen_app_tour", false).apply()
     }
 
-    // ─── Database Actions ───
-
+    // ─── User Management ───
     fun selectUser(userId: Int) {
         _selectedUserId.value = userId
     }
 
     fun saveUser(user: User) = viewModelScope.launch {
-        if (user.id > 0) {
-            repository.updateUser(user)
-        } else {
-            repository.insertUser(user)
-        }
+        if (user.id > 0) repository.updateUser(user) else repository.insertUser(user)
+        try { firestoreRepo.pushUser(user) } catch (e: Exception) { android.util.Log.e("FitViewModel", "pushUser failed", e) }
     }
 
     fun deleteUser(user: User) = viewModelScope.launch {
-        val deletedId = user.id
         repository.deleteUser(user)
-        if (_selectedUserId.value == deletedId) {
-            _selectedUserId.value = 0
-        }
+        if (_selectedUserId.value == user.id) _selectedUserId.value = 0
+        // Không xoá data Firestore khi xoá user local để bảo toàn backup
     }
 
     fun addNewMember(
-        name: String,
-        height: Double,
-        age: Int,
-        gender: String,
-        goal: String = "Cải thiện sức khỏe",
-        avatarPath: String? = null,
-        neckCircumference: Double? = null,
-        waistCircumference: Double? = null,
-        hipCircumference: Double? = null
+        name: String, height: Double, age: Int, gender: String,
+        goal: String = "Cải thiện sức khỏe", avatarPath: String? = null,
+        neckCircumference: Double? = null, waistCircumference: Double? = null,
+        hipCircumference: Double? = null, allergies: String? = null,
+        medicalConditions: String? = null, dietaryPreferences: String? = null
     ) = viewModelScope.launch {
         val trimmedName = name.trim()
         val newUser = User(
-            name = trimmedName,
-            height = height,
-            actualAge = age,
-            gender = gender,
-            goal = goal.trim().ifEmpty { "Cải thiện sức khỏe" },
-            avatar = avatarPath,
-            neckCircumference = neckCircumference,
-            waistCircumference = waistCircumference,
-            hipCircumference = hipCircumference
+            name = trimmedName, height = height, actualAge = age, gender = gender,
+            goal = goal.trim().ifEmpty { "Cải thiện sức khỏe" }, avatar = avatarPath,
+            neckCircumference = neckCircumference, waistCircumference = waistCircumference,
+            hipCircumference = hipCircumference, allergies = allergies,
+            medicalConditions = medicalConditions, dietaryPreferences = dietaryPreferences
         )
         repository.insertUser(newUser)
         try {
-            val userList = repository.allUsers.first()
-            val created = userList.firstOrNull { u ->
-                u.name == trimmedName && u.actualAge == age
-            }
-            if (created != null) {
-                _selectedUserId.value = created.id
-            }
+            val userList = repository.allUsers.firstOrNull() ?: emptyList()
+            val created = userList.firstOrNull { u -> u.name == trimmedName && u.actualAge == age }
+            if (created != null) _selectedUserId.value = created.id
         } catch (e: Exception) {
             android.util.Log.e("FitViewModel", "Failed to select newly created user", e)
         }
     }
 
-    private suspend fun saveWeightMetricToDb(metric: WeightMetric) {
-        repository.insertWeight(metric)
-        repository.updateLastWeight(metric.userId, metric.weight)
-    }
+    fun updateUserHealthProfile(userId: Int, allergies: String?, medicalConditions: String?, dietaryPreferences: String?) =
+        viewModelScope.launch {
+            repository.updateUserHealthProfile(userId, allergies, medicalConditions, dietaryPreferences)
+            val updated = repository.getUserById(userId).firstOrNull()
+            updated?.let { try { firestoreRepo.pushUser(it) } catch (e: Exception) { android.util.Log.e("FitViewModel", "pushUser healthProfile failed", e) } }
+        }
 
     fun addPost(imagePath: String, caption: String, type: String, userId: Int = 0) = viewModelScope.launch {
-        val newPost = MediaPost(userId = userId, imagePath = imagePath, caption = caption, type = type)
-        repository.insertPost(newPost)
+        repository.insertPost(MediaPost(userId = userId, imagePath = imagePath, caption = caption, type = type))
     }
 
-    // BLE Scale Actions
+    // ─── BLE Scale ───
     fun startScaleScan() {
-        autoStopJob?.cancel()
-        autoStopJob = null
-        hasSavedCurrent = false
-        lastSavedWeight = 0.0
-        _saveMessage.value = null
-        _pendingConfirmation.value = null
+        autoStopJob?.cancel(); autoStopJob = null
+        hasSavedCurrent = false; lastSavedWeight = 0.0
+        _uiState.update { it.copy(saveMessage = null, pendingConfirmation = null) }
         currentUser.value?.let {
             val gender = if (it.gender == "NU") BodyGender.FEMALE else BodyGender.MALE
             bleManager.setUserProfile(
-                heightCm = it.height,
-                age = it.actualAge,
-                gender = gender,
-                neckCm = it.neckCircumference,
-                waistCm = it.waistCircumference,
-                hipCm = it.hipCircumference
+                heightCm = it.height, age = it.actualAge, gender = gender,
+                neckCm = it.neckCircumference, waistCm = it.waistCircumference, hipCm = it.hipCircumference
             )
         }
         bleManager.startScanning()
     }
 
-    fun cancelScaleScan() {
-        autoStopJob?.cancel()
-        autoStopJob = null
-        bleManager.cancelScanning()
-    }
-
-    fun stopScaleScan() {
-        bleManager.stopScanning()
-    }
+    fun cancelScaleScan() { autoStopJob?.cancel(); autoStopJob = null; bleManager.cancelScanning() }
+    fun stopScaleScan() { bleManager.stopScanning() }
 
     fun closeScaleResults() {
-        bleManager.resetForNewScan()
-        hasSavedCurrent = false
-        lastSavedWeight = 0.0
-        _saveMessage.value = null
-        _pendingConfirmation.value = null
-        autoStopJob?.cancel()
-        autoStopJob = null
+        bleManager.resetForNewScan(); hasSavedCurrent = false; lastSavedWeight = 0.0
+        _uiState.update { it.copy(saveMessage = null, pendingConfirmation = null) }
+        autoStopJob?.cancel(); autoStopJob = null
     }
 
-    // ================================================================
-    //  PERSIST SCALE DATA — với Outlier Detection
-    // ================================================================
-
-    /**
-     * Lưu chỉ số cân — nếu phát hiện bất thường (chênh > 2.5kg so với lần trước),
-     * chuyển sang chế độ chờ xác nhận thay vì lưu ngay.
-     */
     fun persistScaleData(data: ScaleData): Boolean {
-        val targetUserId = _selectedUserId.value ?: 0
+        val targetUserId = _uiState.value.selectedUserId
         if (targetUserId <= 0) {
-            _saveMessage.value = "⚠️ Vui lòng chọn tài khoản trước khi cân"
+            _uiState.update { it.copy(saveMessage = "⚠️ Vui lòng chọn tài khoản trước khi cân") }
             return false
         }
-        if (hasSavedCurrent && abs(data.weight - lastSavedWeight) < 0.2) {
-            return false
-        }
+        if (hasSavedCurrent && abs(data.weight - lastSavedWeight) < 0.2) return false
 
         val metric = buildMetric(targetUserId, data)
-
-        // Kiểm tra outlier so với lần cân trước (sync check nếu có lastWeight trong cache)
         viewModelScope.launch {
             val lastWeight = repository.getLastWeight(targetUserId)
             val diff = lastWeight?.let { data.weight - it }
-            val memberName = currentUser.value?.name ?: "Thành viên"
+            val memberName = _uiState.value.currentUser?.name ?: "Thành viên"
 
             if (diff != null && abs(diff) >= OUTLIER_THRESHOLD) {
-                // Bất thường → chờ xác nhận
-                _pendingConfirmation.value = PendingWeightConfirmation(
-                    metric = metric,
-                    rawWeight = data.weight,
-                    lastWeight = lastWeight,
-                    diff = diff,
-                    memberName = memberName
-                )
-                // KHÔNG lưu vào DB, chờ user xác nhận
-                // Trả false để UI không celebration
+                _uiState.update { it.copy(pendingConfirmation = PendingWeightConfirmation(
+                    metric = metric, rawWeight = data.weight, lastWeight = lastWeight, diff = diff, memberName = memberName
+                )) }
                 hasSavedCurrent = false
             } else {
-                // Bình thường → lưu ngay
-                hasSavedCurrent = true
-                lastSavedWeight = data.weight
+                hasSavedCurrent = true; lastSavedWeight = data.weight
                 doSaveWeight(metric, memberName)
             }
         }
-        // Trả true nếu có targetUserId hợp lệ (cho phép UI cập nhật)
         return true
     }
 
-    /** User xác nhận lưu với số cân gốc. */
     fun confirmSave() {
-        val pending = _pendingConfirmation.value ?: return
-        _pendingConfirmation.value = null
+        val pending = _uiState.value.pendingConfirmation ?: return
+        _uiState.update { it.copy(pendingConfirmation = null) }
         doSaveWeight(pending.metric, pending.memberName)
     }
 
-    /** User chỉnh sửa số cân rồi lưu (vd: trừ đồ đang cầm). */
     fun confirmSaveWithEdit(editedWeight: Double) {
-        val pending = _pendingConfirmation.value ?: return
-        _pendingConfirmation.value = null
-        val editedMetric = pending.metric.copy(weight = editedWeight)
-        doSaveWeight(editedMetric, pending.memberName)
+        val pending = _uiState.value.pendingConfirmation ?: return
+        _uiState.update { it.copy(pendingConfirmation = null) }
+        doSaveWeight(pending.metric.copy(weight = editedWeight), pending.memberName)
     }
 
-    /** User huỷ, không lưu. */
     fun rejectSave() {
-        _pendingConfirmation.value = null
-        _saveMessage.value = "⚠️ Đã huỷ lưu kết quả cân"
-        // Xoá dữ liệu cân hiện tại để UI quay về trạng thái chờ
-        bleManager.resetForNewScan()
-        hasSavedCurrent = false
+        _uiState.update { it.copy(pendingConfirmation = null, saveMessage = "⚠️ Đã huỷ lưu kết quả cân") }
+        bleManager.resetForNewScan(); hasSavedCurrent = false
         autoStopJob?.cancel()
         autoStopJob = viewModelScope.launch {
             kotlinx.coroutines.delay(2000)
-            _saveMessage.value = null
+            _uiState.update { it.copy(saveMessage = null) }
             autoStopJob = null
         }
     }
 
-    // ================================================================
-    //  XOÁ LỊCH SỬ CÂN
-    // ================================================================
-
-    /** Xoá một lần đo sai trong lịch sử. */
     fun deleteWeightMetric(metric: WeightMetric) {
         viewModelScope.launch {
             repository.deleteWeightMetric(metric)
-            _saveMessage.value = "🗑️ Đã xoá lần cân: ${String.format("%.1f", metric.weight)} kg"
+            _uiState.update { it.copy(saveMessage = "🗑️ Đã xoá lần cân: ${String.format("%.1f", metric.weight)} kg") }
             kotlinx.coroutines.delay(2000)
-            _saveMessage.value = null
+            _uiState.update { it.copy(saveMessage = null) }
         }
     }
 
-    /** Xuất lịch sử cân (stub – có thể mở rộng CSV/Excel sau). */
-    fun exportWeightHistory() {
-        _saveMessage.value = "📤 Tính năng xuất dữ liệu sắp ra mắt!"
-        viewModelScope.launch {
-            kotlinx.coroutines.delay(2000)
-            _saveMessage.value = null
-        }
-    }
+    fun clearSaveMessage() { _uiState.update { it.copy(saveMessage = null) } }
 
-    // ================================================================
-    //  HELPERS
-    // ================================================================
-
-    private fun buildMetric(userId: Int, data: ScaleData): WeightMetric {
-        return WeightMetric(
-            userId = userId,
-            weight = data.weight,
-            bmi = data.bmi,
-            fatPercentage = data.fatPercentage,
-            fatMass = data.fatMass,
-            skeletalMusclePercentage = data.skeletalMusclePercentage,
-            skeletalMuscleMass = data.skeletalMuscleMass,
-            musclePercentage = data.musclePercentage,
-            muscleMass = data.muscleMass,
-            waterPercentage = data.waterPercentage,
-            waterMass = data.waterMass,
-            visceralFat = data.visceralFat,
-            boneMass = data.boneMass,
-            bmr = data.bmr,
-            proteinPercentage = data.proteinPercentage,
-            obesityPercentage = data.obesityPercentage,
-            metabolicAge = data.metabolicAge,
-            lbm = data.lbm
-        )
-    }
+    private fun buildMetric(userId: Int, data: ScaleData) = WeightMetric(
+        userId = userId, weight = data.weight, bmi = data.bmi, fatPercentage = data.fatPercentage,
+        fatMass = data.fatMass, skeletalMusclePercentage = data.skeletalMusclePercentage,
+        skeletalMuscleMass = data.skeletalMuscleMass, musclePercentage = data.musclePercentage,
+        muscleMass = data.muscleMass, waterPercentage = data.waterPercentage, waterMass = data.waterMass,
+        visceralFat = data.visceralFat, boneMass = data.boneMass, bmr = data.bmr,
+        proteinPercentage = data.proteinPercentage, obesityPercentage = data.obesityPercentage,
+        metabolicAge = data.metabolicAge, lbm = data.lbm
+    )
 
     private fun doSaveWeight(metric: WeightMetric, memberName: String) {
         autoStopJob?.cancel()
         autoStopJob = viewModelScope.launch {
             try {
-                saveWeightMetricToDb(metric)
-                _saveMessage.value = "Đã lưu chỉ số vào tài khoản của $memberName (${metric.weight} kg)"
-
-                // Tự động đồng bộ lên Health Connect nếu đã cấp quyền
-                if (healthSyncManager.isAvailable) {
-                    syncWeightToHealthConnect(metric)
-                }
-
-                // Cập nhật widget với cân nặng mới
+                repository.insertWeight(metric)
+                repository.updateLastWeight(metric.userId, metric.weight)
+                _uiState.update { it.copy(saveMessage = "Đã lưu chỉ số vào tài khoản của $memberName (${metric.weight} kg)") }
+                if (healthSyncManager.isAvailable) syncWeightToHealthConnect(metric)
                 refreshWidget()
-
-                // Kiểm tra và gửi thông báo đạt mục tiêu cân nặng
                 checkWeightGoalNotification(metric.userId, metric.weight)
+                // Push lên Firestore
+                try { firestoreRepo.pushWeightMetric(metric) } catch (e: Exception) { android.util.Log.e("FitViewModel", "pushWeightMetric failed", e) }
+                val updatedUser = repository.getUserById(metric.userId).firstOrNull()
+                updatedUser?.let { try { firestoreRepo.pushUser(it) } catch (e: Exception) { android.util.Log.e("FitViewModel", "pushUser after weight failed", e) } }
             } catch (e: Exception) {
-                _saveMessage.value = "⚠️ Lỗi lưu dữ liệu: ${e.message}"
+                _uiState.update { it.copy(saveMessage = "⚠️ Lỗi lưu dữ liệu: ${e.message}") }
             }
             kotlinx.coroutines.delay(3000)
-            stopScaleScan()
-            autoStopJob = null
+            stopScaleScan(); autoStopJob = null
         }
+    }
+
+    private suspend fun syncWeightToHealthConnect(metric: WeightMetric) {
+        if (!healthSyncManager.isAvailable || !healthSyncManager.hasAllPermissions()) return
+        try {
+            healthSyncManager.writeBodyComposition(weightKg = metric.weight, fatPercentage = metric.fatPercentage, lbmKg = metric.lbm)
+        } catch (e: Exception) { android.util.Log.e("FitViewModel", "Lỗi sync Health Connect: ${e.message}") }
     }
 
     private suspend fun checkWeightGoalNotification(userId: Int, currentWeight: Double) {
         try {
-            val goal = repository.getActiveWeightGoal(userId).first() ?: return
+            val goal = repository.getActiveWeightGoal(userId).firstOrNull() ?: return
             if (!goal.isActive) return
             val context = getApplication<android.app.Application>()
             if (NotificationHelper.hasNotifiedGoalToday(context, "weight_goal")) return
-
-            val target = goal.targetWeight
-            val start = goal.startWeight
-            val isLosing = target < start // Mục tiêu giảm cân
-
-            // Kiểm tra đã đạt mục tiêu chưa (sai số 0.3kg)
-            val reached = if (isLosing) {
-                currentWeight <= target + 0.3
-            } else {
-                currentWeight >= target - 0.3
-            }
-
+            val target = goal.targetWeight; val start = goal.startWeight; val isLosing = target < start
+            val reached = if (isLosing) currentWeight <= target + 0.3 else currentWeight >= target - 0.3
             if (reached) {
                 val direction = if (isLosing) "giảm" else "tăng"
                 val achieved = String.format("%.1f", kotlin.math.abs(currentWeight - start))
-                val message = buildString {
-                    appendLine("🎉 Chúc mừng! Bạn đã đạt mục tiêu cân nặng!")
-                    append("$direction $achieved kg (từ ${String.format("%.1f", start)} kg đến ${String.format("%.1f", currentWeight)} kg)")
-                }
                 NotificationHelper.showGoalAchievedNotification(
-                    context = context,
-                    type = "weight",
+                    context = context, type = "weight",
                     value = "${String.format("%.1f", currentWeight)} kg",
-                    message = message,
+                    message = "🎉 Chúc mừng! Bạn đã đạt mục tiêu cân nặng!\n$direction $achieved kg (từ ${String.format("%.1f", start)} kg đến ${String.format("%.1f", currentWeight)} kg)",
                     notificationId = 2003
                 )
                 NotificationHelper.markGoalNotified(context, "weight_goal")
             }
-        } catch (e: Exception) {
-            android.util.Log.e("FitViewModel", "Failed to check weight goal achievement", e)
-        }
-    }
-
-    fun clearSaveMessage() {
-        _saveMessage.value = null
+        } catch (e: Exception) { android.util.Log.e("FitViewModel", "Failed to check weight goal achievement", e) }
     }
 
     // ─── Weight Goals ───
-
     fun getWeightGoals(userId: Int, callback: (List<WeightGoal>) -> Unit) {
         viewModelScope.launch {
-            repository.getWeightGoalsByUserId(userId).collect { goals ->
-                callback(goals)
+            val goals = withContext(Dispatchers.IO) {
+                repository.getWeightGoalsByUserId(userId).firstOrNull() ?: emptyList()
             }
+            callback(goals)
         }
     }
 
     fun setWeightGoal(userId: Int, targetWeight: Double, startWeight: Double, note: String, targetDate: Long? = null) {
         viewModelScope.launch {
             repository.deactivateAllGoals(userId)
-            val goal = WeightGoal(
-                userId = userId,
-                targetWeight = targetWeight,
-                startWeight = startWeight,
-                targetDate = targetDate,
-                note = note,
-                isActive = true
-            )
-            withContext(Dispatchers.IO) {
-                repository.insertWeightGoal(goal)
-            }
+            val goal = WeightGoal(userId = userId, targetWeight = targetWeight, startWeight = startWeight, targetDate = targetDate, note = note, isActive = true)
+            withContext(Dispatchers.IO) { repository.insertWeightGoal(goal) }
+            try { firestoreRepo.pushWeightGoal(goal) } catch (e: Exception) { android.util.Log.e("FitViewModel", "pushWeightGoal failed", e) }
         }
     }
 
-    fun deleteWeightGoal(goal: WeightGoal) {
-        viewModelScope.launch {
-            repository.deleteWeightGoal(goal)
-        }
+    fun deleteWeightGoal(goal: WeightGoal) = viewModelScope.launch {
+        repository.deleteWeightGoal(goal)
+        try { firestoreRepo.deleteWeightGoal(goal) } catch (e: Exception) { android.util.Log.e("FitViewModel", "deleteWeightGoal failed", e) }
     }
 
-    /** Lấy mục tiêu cân nặng đang hoạt động (chỉ gọi một lần). */
     fun getActiveWeightGoal(userId: Int, callback: (WeightGoal?) -> Unit) {
         viewModelScope.launch {
-            val goal = withContext(Dispatchers.IO) {
-                repository.getActiveWeightGoal(userId).first()
-            }
+            val goal = withContext(Dispatchers.IO) { repository.getActiveWeightGoal(userId).firstOrNull() }
             callback(goal)
         }
     }
 
-    /** Cập nhật mục tiêu bước chân hàng ngày. */
     fun setDailyStepGoal(userId: Int, steps: Int) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                repository.updateDailyStepGoal(userId, steps)
-            }
+            withContext(Dispatchers.IO) { repository.updateDailyStepGoal(userId, steps) }
             refreshWidget()
+            val updated = repository.getUserById(userId).firstOrNull()
+            updated?.let { try { firestoreRepo.pushUser(it) } catch (e: Exception) { android.util.Log.e("FitViewModel", "pushUser stepGoal failed", e) } }
         }
     }
 
-    /** Cập nhật mục tiêu nước uống hàng ngày và thông báo cho WaterViewModel qua event bus. */
     fun setDailyWaterGoal(userId: Int, waterMl: Int) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                repository.updateDailyWaterGoal(userId, waterMl)
-            }
-            // Thông báo cho WaterViewModel biết goal đã thay đổi
-            WaterGoalBus.notifyGoalChanged(userId, waterMl)
-            refreshWidget()
+            withContext(Dispatchers.IO) { repository.updateDailyWaterGoal(userId, waterMl) }
+            WaterGoalBus.notifyGoalChanged(userId, waterMl); refreshWidget()
+            val updated = repository.getUserById(userId).firstOrNull()
+            updated?.let { try { firestoreRepo.pushUser(it) } catch (e: Exception) { android.util.Log.e("FitViewModel", "pushUser waterGoal failed", e) } }
         }
     }
 
-    // ─── Workout Reminder ───
-
-    /** Kiểm tra hôm nay đã tập chưa (cho Admin = user đầu tiên). */
     fun checkWorkoutToday(callback: (Boolean) -> Unit) {
         viewModelScope.launch {
-            // Luôn dùng user đầu tiên (Admin), không phải _selectedUserId
-            val allUsers = repository.allUsers.first()
+            val allUsers = repository.allUsers.firstOrNull() ?: emptyList()
             val userId = allUsers.firstOrNull()?.id ?: return@launch
             if (userId <= 0) { callback(false); return@launch }
             val cal = java.util.Calendar.getInstance()
-            cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
-            cal.set(java.util.Calendar.MINUTE, 0)
-            cal.set(java.util.Calendar.SECOND, 0)
-            cal.set(java.util.Calendar.MILLISECOND, 0)
-            val startOfDay = cal.timeInMillis
-            val count = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                repository.getWorkoutCountSince(userId, startOfDay)
-            }
+            cal.set(java.util.Calendar.HOUR_OF_DAY, 0); cal.set(java.util.Calendar.MINUTE, 0)
+            cal.set(java.util.Calendar.SECOND, 0); cal.set(java.util.Calendar.MILLISECOND, 0)
+            val count = withContext(Dispatchers.IO) { repository.getWorkoutCountSince(userId, cal.timeInMillis) }
             callback(count > 0)
         }
     }
 
-    // ====================================================================
-    //  HEALTH CONNECT SYNC
-    // ====================================================================
-
-    /** Kiểm tra quyền Health Connect và cập nhật trạng thái. */
+    // ─── Health Connect ───
     fun checkHealthPermissions() {
         viewModelScope.launch {
-            _healthConnectAvailable.value = healthSyncManager.isAvailable
+            _uiState.update { it.copy(healthConnectAvailable = healthSyncManager.isAvailable) }
             if (healthSyncManager.isAvailable) {
-                _healthConnectEnabled.value = healthSyncManager.hasAllPermissions()
+                _uiState.update { it.copy(healthConnectEnabled = healthSyncManager.hasAllPermissions()) }
             }
         }
     }
 
-    /** Lấy danh sách quyền cần yêu cầu. */
-    fun getHealthPermissionsToRequest(): Set<String> {
-        return healthSyncManager.getPermissionsToRequest()
-    }
+    fun getHealthPermissionsToRequest(): Set<String> = healthSyncManager.getPermissionsToRequest()
 
-    /** Kiểm tra quyền đã được cấp chưa (gọi sau khi user cấp quyền). */
     fun onHealthPermissionsResult() {
         viewModelScope.launch {
-            _healthConnectEnabled.value = healthSyncManager.hasAllPermissions()
-            if (_healthConnectEnabled.value == true) {
-                _healthSyncMessage.value = "✅ Đã kết nối Health Connect thành công!"
-            } else {
-                _healthSyncMessage.value = "⚠️ Chưa cấp đầy đủ quyền cho Health Connect"
-            }
+            val enabled = healthSyncManager.hasAllPermissions()
+            _uiState.update { it.copy(
+                healthConnectEnabled = enabled,
+                healthSyncMessage = if (enabled) "✅ Đã kết nối Health Connect thành công!" else "⚠️ Chưa cấp đầy đủ quyền cho Health Connect"
+            ) }
             kotlinx.coroutines.delay(3000)
-            _healthSyncMessage.value = null
+            _uiState.update { it.copy(healthSyncMessage = null) }
         }
     }
 
-    /**
-     * Đồng bộ chỉ số cân nặng lên Health Connect.
-     * Được gọi tự động sau mỗi lần lưu cân nếu user đã cấp quyền.
-     */
-    private suspend fun syncWeightToHealthConnect(metric: WeightMetric) {
-        if (!healthSyncManager.isAvailable) return
-        if (!healthSyncManager.hasAllPermissions()) return
-
-        try {
-            healthSyncManager.writeBodyComposition(
-                weightKg = metric.weight,
-                fatPercentage = metric.fatPercentage,
-                lbmKg = metric.lbm
-            )
-        } catch (e: Exception) {
-            android.util.Log.e("FitViewModel", "Lỗi sync Health Connect: ${e.message}")
-        }
-    }
-
-    /** Đọc số bước chân hôm nay từ Health Connect. */
     fun readTodaySteps(callback: (Long) -> Unit) {
         viewModelScope.launch {
-            if (!healthSyncManager.isAvailable) {
-                callback(0L)
-                return@launch
-            }
-            val steps = healthSyncManager.readTodaySteps()
-            callback(steps)
+            if (!healthSyncManager.isAvailable) { callback(0L); return@launch }
+            callback(healthSyncManager.readTodaySteps())
         }
     }
 
-    /** Đọc steps 7 ngày từ Health Connect. */
     fun readWeeklySteps(callback: (Map<java.time.LocalDate, Long>) -> Unit) {
         viewModelScope.launch {
-            if (!healthSyncManager.isAvailable) {
-                callback(emptyMap())
-                return@launch
-            }
-            val steps = healthSyncManager.readWeeklySteps()
-            callback(steps)
+            if (!healthSyncManager.isAvailable) { callback(emptyMap()); return@launch }
+            callback(healthSyncManager.readWeeklySteps())
         }
     }
 
-    // ====================================================================
-    //  STEPS DATA LOADER (cho UI)
-    // ====================================================================
-
-    /**
-     * Tải dữ liệu bước chân từ Health Connect và cập nhật LiveData.
-     * Gọi mỗi khi mở tab Hoạt động hoặc refresh.
-     * Tự động điền các ngày thiếu với 0 bước để biểu đồ hiển thị đầy đủ 7 ngày.
-     */
+    // ─── Steps ───
     fun loadStepsData() {
         viewModelScope.launch {
-            val userId = _selectedUserId.value ?: 0
+            val userId = _uiState.value.selectedUserId
             val context = getApplication<android.app.Application>()
             val prefs = context.getSharedPreferences("fit_locket_mock_steps", android.content.Context.MODE_PRIVATE)
             val today = java.time.LocalDate.now()
-
             val manualStepsToday = prefs.getLong("steps_${userId}_$today", 0L)
-
-            val steps: Long
-            val filledWeekly: Map<java.time.LocalDate, Long>
-
             val hasPermission = healthSyncManager.hasStepsReadPermission()
+
+            val steps: Long; val filledWeekly: Map<java.time.LocalDate, Long>
             if (healthSyncManager.isAvailable && hasPermission) {
                 val hcSteps = healthSyncManager.readTodaySteps()
                 steps = if (hcSteps > 0) hcSteps else manualStepsToday
-
                 val hcWeekly = healthSyncManager.readWeeklySteps()
-                filledWeekly = (0..6).associate { daysAgo ->
-                    val date = today.minusDays(daysAgo.toLong())
-                    date to (hcWeekly[date] ?: prefs.getLong("steps_${userId}_$date", 0L))
-                }
+                filledWeekly = (0..6).associate { d -> today.minusDays(d.toLong()) to (hcWeekly[today.minusDays(d.toLong())] ?: prefs.getLong("steps_${userId}_${today.minusDays(d.toLong())}", 0L)) }
             } else {
                 steps = manualStepsToday
-                filledWeekly = (0..6).associate { daysAgo ->
-                    val date = today.minusDays(daysAgo.toLong())
-                    date to prefs.getLong("steps_${userId}_$date", 0L)
-                }
+                filledWeekly = (0..6).associate { d -> today.minusDays(d.toLong()) to prefs.getLong("steps_${userId}_${today.minusDays(d.toLong())}", 0L) }
             }
 
             FitLocketWidget.setWidgetLoadingState(context, true)
-
-            _todaySteps.value = steps
-            _weeklySteps.value = filledWeekly
-
-            // Tính calo: ~0.04 calo mỗi bước (trung bình)
             val calories = (steps * 0.04).toInt().coerceAtLeast(0)
-            _stepsCalories.value = calories
-
-            // Tính khoảng cách: sải chân trung bình 0.75m
-            val distanceKm = (steps * 0.75) / 1000.0
-            _stepsDistance.value = kotlin.math.round(distanceKm * 100) / 100.0
-
+            val distanceKm = kotlin.math.round((steps * 0.75) / 10.0) / 100.0
+            _uiState.update { it.copy(todaySteps = steps, weeklySteps = filledWeekly, stepsCalories = calories, stepsDistance = distanceKm) }
             refreshWidget()
 
-            // Kiểm tra đạt mục tiêu bước chân
             if (steps > 0) {
-                val uForStepGoal = withContext(Dispatchers.IO) {
-                    val uid = _selectedUserId.value ?: return@withContext null
-                    repository.getUserById(uid).first()
-                }
-                val stepGoal = uForStepGoal?.dailyStepGoal ?: 10000
-                if (steps >= stepGoal) {
-                    if (!NotificationHelper.hasNotifiedGoalToday(context, "steps")) {
-                        val stepsFormatted = if (steps >= 1000) "${steps / 1000},${(steps % 1000) / 100}K" else "$steps"
-                        NotificationHelper.showGoalAchievedNotification(
-                            context = context,
-                            type = "steps",
-                            value = stepsFormatted,
-                            message = "Bạn đã đi $stepsFormatted bước hôm nay — tuyệt vời!",
-                            notificationId = 2001
-                        )
-                        NotificationHelper.markGoalNotified(context, "steps")
-                    }
+                val user = withContext(Dispatchers.IO) { repository.getUserById(userId).firstOrNull() }
+                val stepGoal = user?.dailyStepGoal ?: 10000
+                if (steps >= stepGoal && !NotificationHelper.hasNotifiedGoalToday(context, "steps")) {
+                    val stepsFormatted = if (steps >= 1000) "${steps / 1000},${(steps % 1000) / 100}K" else "$steps"
+                    NotificationHelper.showGoalAchievedNotification(context, "steps", stepsFormatted, "Bạn đã đi $stepsFormatted bước hôm nay — tuyệt vời!", 2001)
+                    NotificationHelper.markGoalNotified(context, "steps")
                 }
             }
-            
             FitLocketWidget.setWidgetLoadingState(context, false)
         }
     }
@@ -795,95 +570,62 @@ class FitViewModel(application: Application) : AndroidViewModel(application) {
             val prefs = context.getSharedPreferences("fit_locket_mock_steps", android.content.Context.MODE_PRIVATE)
             prefs.edit().putLong("steps_${userId}_$dateStr", steps).apply()
 
-            _todaySteps.value = steps
-
             val today = java.time.LocalDate.now()
-            val weeklyMap = _weeklySteps.value?.toMutableMap() ?: mutableMapOf()
-            weeklyMap[today] = steps
-            _weeklySteps.value = weeklyMap
-
             val calories = (steps * 0.04).toInt().coerceAtLeast(0)
-            _stepsCalories.value = calories
-
-            val distanceKm = (steps * 0.75) / 1000.0
-            _stepsDistance.value = kotlin.math.round(distanceKm * 100) / 100.0
-
+            val distanceKm = kotlin.math.round((steps * 0.75) / 10.0) / 100.0
+            _uiState.update { state ->
+                val weeklyMap = state.weeklySteps.toMutableMap()
+                weeklyMap[today] = steps
+                state.copy(todaySteps = steps, weeklySteps = weeklyMap, stepsCalories = calories, stepsDistance = distanceKm)
+            }
             refreshWidget()
 
             if (steps > 0) {
-                val uForStepGoal = withContext(Dispatchers.IO) {
-                    repository.getUserById(userId).first()
-                }
-                val stepGoal = uForStepGoal?.dailyStepGoal ?: 10000
-                if (steps >= stepGoal) {
-                    if (!NotificationHelper.hasNotifiedGoalToday(context, "steps")) {
-                        val stepsFormatted = if (steps >= 1000) "${steps / 1000},${(steps % 1000) / 100}K" else "$steps"
-                        NotificationHelper.showGoalAchievedNotification(
-                            context = context,
-                            type = "steps",
-                            value = stepsFormatted,
-                            message = "Bạn đã đi $stepsFormatted bước hôm nay — tuyệt vời!",
-                            notificationId = 2001
-                        )
-                        NotificationHelper.markGoalNotified(context, "steps")
-                    }
+                val user = withContext(Dispatchers.IO) { repository.getUserById(userId).firstOrNull() }
+                val stepGoal = user?.dailyStepGoal ?: 10000
+                if (steps >= stepGoal && !NotificationHelper.hasNotifiedGoalToday(context, "steps")) {
+                    val stepsFormatted = if (steps >= 1000) "${steps / 1000},${(steps % 1000) / 100}K" else "$steps"
+                    NotificationHelper.showGoalAchievedNotification(context, "steps", stepsFormatted, "Bạn đã đi $stepsFormatted bước hôm nay — tuyệt vời!", 2001)
+                    NotificationHelper.markGoalNotified(context, "steps")
                 }
             }
         }
     }
 
-    /**
-     * Cập nhật Widget màn hình chính với dữ liệu mới nhất.
-     */
     fun refreshWidget() {
         val context = getApplication<android.app.Application>()
-        val steps = _todaySteps.value ?: 0L
-        val weight = currentUser.value?.lastWeight
-
-        // Lấy tổng nước hôm nay từ DB
+        val state = _uiState.value
         viewModelScope.launch {
-            val userId = _selectedUserId.value ?: return@launch
+            val userId = state.selectedUserId
             if (userId <= 0) return@launch
             val now = java.time.Instant.now()
-            val startOfDay = now.atZone(java.time.ZoneId.systemDefault())
-                .toLocalDate().atStartOfDay(java.time.ZoneId.systemDefault())
-                .toInstant().toEpochMilli()
-            val endOfDay = startOfDay + 86400000L
-            val totalWater = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                repository.getTotalWaterForDay(userId, startOfDay, endOfDay)
-            }
-
-            val calories = _stepsCalories.value ?: 0
-            // Query trực tiếp user từ DB để luôn có mục tiêu mới nhất — tránh dùng currentUser stale
-            val userFromDb = withContext(Dispatchers.IO) {
-                repository.getUserById(userId).first()
-            }
-            val stepGoal = userFromDb?.dailyStepGoal ?: 10000
-            val waterGoal = userFromDb?.dailyWaterGoalMl ?: 2000
+            val startOfDay = now.atZone(java.time.ZoneId.systemDefault()).toLocalDate().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val totalWater = withContext(Dispatchers.IO) { repository.getTotalWaterForDay(userId, startOfDay, startOfDay + 86400000L) }
+            val userFromDb = withContext(Dispatchers.IO) { repository.getUserById(userId).firstOrNull() }
             FitLocketWidget.updateWidget(
-                context = context,
-                steps = steps,
-                waterMl = totalWater,
-                weightKg = weight,
-                calories = calories,
-                maxSteps = stepGoal,
-                waterGoalMl = waterGoal
+                context = context, steps = state.todaySteps, waterMl = totalWater,
+                weightKg = userFromDb?.lastWeight ?: state.currentUser?.lastWeight,
+                calories = state.stepsCalories,
+                maxSteps = userFromDb?.dailyStepGoal ?: 10000,
+                waterGoalMl = userFromDb?.dailyWaterGoalMl ?: 2000
             )
         }
     }
 
-    fun pauseBleScanning() {
-        bleManager.pauseScanning()
+    fun pauseBleScanning() { bleManager.pauseScanning() }
+    fun resumeBleScanning() { bleManager.resumeScanning() }
+    fun exportWeightHistory() {
+        _uiState.update { it.copy(saveMessage = "📤 Tính năng xuất dữ liệu sắp ra mắt!") }
+        viewModelScope.launch { kotlinx.coroutines.delay(2000); _uiState.update { it.copy(saveMessage = null) } }
     }
 
-    fun resumeBleScanning() {
-        bleManager.resumeScanning()
-    }
+    // ─── Backward-compatible LiveData accessors ───
+    val currentUser: StateFlow<User?> get() = uiState.map { it.currentUser }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val allUsers: StateFlow<List<User>> get() = uiState.map { it.allUsers }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     override fun onCleared() {
-        allUsers.removeObserver(allUsersObserver)
-        currentUser.removeObserver(currentUserObserver)
         bleManager.disconnect()
+        firebaseSyncManager?.stopSync()
         super.onCleared()
     }
 }

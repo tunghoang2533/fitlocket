@@ -81,6 +81,10 @@ fun CalorieProfileScreen(
         showHistory = false
     }
 
+    // Snackbar state for feedback
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
     // Colors
     val bgColor = Color(0xFFF7F8FA)
     val textPrimary = Color(0xFF333333)
@@ -116,7 +120,6 @@ fun CalorieProfileScreen(
 
     Box(modifier = Modifier.fillMaxSize().background(bgColor)) {
         Column(modifier = Modifier.fillMaxSize()) {
-
             // ─── TOP APP BAR ───
             Row(
                 modifier = Modifier
@@ -306,7 +309,7 @@ fun CalorieProfileScreen(
 
                         // ── Big circular progress ──
                         val goal = uiState.dailyGoal.coerceAtLeast(1)
-                        val inFraction = (uiState.todayCaloriesIn.toFloat() / goal).coerceIn(0f, 1f)
+                        val inFraction = (uiState.todayCaloriesIn.toFloat() / goal).let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0f, 1f) }
 
                         Box(
                             modifier = Modifier.size(170.dp),
@@ -366,6 +369,33 @@ fun CalorieProfileScreen(
                             Box(Modifier.fillMaxHeight().fillMaxWidth(inFraction)
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(Brush.horizontalGradient(listOf(accentGreen, accentOrange))))
+                        }
+
+                        // ── Goal reached badge ──
+                        AnimatedVisibility(visible = uiState.isGoalReached) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(top = 8.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(accentGreen.copy(alpha = 0.12f))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("🎯", fontSize = 16.sp)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Đạt mục tiêu!",
+                                    color = accentGreen,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Bạn đã hoàn thành mục tiêu ${formatNumber(uiState.dailyGoal)} calo hôm nay!",
+                                    color = accentGreen.copy(alpha = 0.7f),
+                                    fontSize = 11.sp
+                                )
+                            }
                         }
 
                         // Nút thêm
@@ -478,7 +508,7 @@ fun CalorieProfileScreen(
                             }
                             sortedDays.forEach { day ->
                                 val value = dataWithToday[day] ?: 0
-                                val fraction = (value.toFloat() / maxVal).coerceIn(0.03f, 1f)
+                                val fraction = (value.toFloat() / maxVal).let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0.03f, 1f) }
                                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(day, color = textSec, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(32.dp))
                                     Box(Modifier.weight(1f).height(20.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFF5F5F5))) {
@@ -532,6 +562,15 @@ fun CalorieProfileScreen(
                 Spacer(Modifier.height(8.dp))
             }
         }
+
+        // Snackbar overlay for confirmation messages
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp)
+                .padding(horizontal = 16.dp)
+        )
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -542,7 +581,16 @@ fun CalorieProfileScreen(
             mealPresets = uiState.mealPresets,
             mealLabels = mealLabels,
             onDismiss = { showAddDialog = false },
-            onConfirm = { calories, description, mealType -> viewModel.addCalorieEntry(calories, description, mealType); showAddDialog = false },
+            onConfirm = { calories, description, mealType ->
+                viewModel.addCalorieEntry(calories, description, mealType)
+                showAddDialog = false
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = "✅ Đã thêm \"$description\" (${calories} calo)",
+                        duration = SnackbarDuration.Short
+                    )
+                }
+            },
             onSavePreset = { calories, description, mealType, emoji ->
                 viewModel.saveMealPreset(description, calories, mealType, emoji)
             }
@@ -568,7 +616,19 @@ fun CalorieProfileScreen(
             onDismissRequest = { deleteTarget = null },
             title = { Text("Xóa món ăn?") },
             text = { Text("Bạn có chắc muốn xóa \"${entry.description}\" (${entry.amountCalories} calo)?") },
-            confirmButton = { TextButton(onClick = { viewModel.deleteEntry(entry); deleteTarget = null }) { Text("Xóa", color = accentRed) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteEntry(entry)
+                    val desc = entry.description
+                    deleteTarget = null
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = "🗑️ Đã xóa \"$desc\"",
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                }) { Text("Xóa", color = accentRed) }
+            },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Hủy") } }
         )
     }

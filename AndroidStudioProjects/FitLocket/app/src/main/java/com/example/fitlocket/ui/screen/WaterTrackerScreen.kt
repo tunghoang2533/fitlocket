@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -36,7 +37,7 @@ fun WaterTrackerContent(
     uiState: WaterUiState,
     onAddWater: (Int) -> Unit,
     onDeleteEntry: (com.example.fitlocket.data.model.WaterEntry) -> Unit,
-    onSetGoal: (Int, Int) -> Unit  // (goalMl, userId)
+    onSetGoal: (Int) -> Unit  // (goalMl) — userId được xử lý bởi caller
 ) {
     val colors = FitLocketTheme.colors
     val isDark = FitLocketTheme.colors.isDark
@@ -136,28 +137,49 @@ fun WaterTrackerContent(
 
                 Spacer(Modifier.height(20.dp))
 
-                // Goal reached message
+                // Goal reached message with celebration animation
                 AnimatedVisibility(
                     visible = uiState.isGoalReached,
-                    enter = scaleIn() + fadeIn(),
+                    enter = scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 300f)) + fadeIn(),
                     exit = scaleOut() + fadeOut()
                 ) {
+                    // Bounce scale animation for celebration
+                    val infiniteTransition = rememberInfiniteTransition(label = "celeb")
+                    val celebScale by infiniteTransition.animateFloat(
+                        initialValue = 1.0f, targetValue = 1.05f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(800, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "celebScale"
+                    )
+                    
                     Surface(
                         color = Color(0xFF00E676).copy(alpha = 0.15f),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .graphicsLayer(scaleX = celebScale, scaleY = celebScale),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("🎉", fontSize = 18.sp)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Đã đạt mục tiêu hôm nay!",
-                                color = Color(0xFF00E676),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
+                            Text("💧", fontSize = 22.sp)
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Xuất sắc!",
+                                    color = Color(0xFF00E676),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 16.sp
+                                )
+                                Text(
+                                    text = "Bạn uống đủ nước hôm nay!",
+                                    color = Color(0xFF00E676).copy(alpha = 0.8f),
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.sp
+                                )
+                            }
                         }
                     }
                 }
@@ -414,7 +436,7 @@ fun WaterTrackerContent(
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = {
-                                goalText.toIntOrNull()?.let { onSetGoal(it, 0) }  // userId từ WaterOnlyScreen/WaterActivityScreen
+                                goalText.toIntOrNull()?.let { onSetGoal(it) }
                                 showGoalEditor = false
                             },
                             enabled = goalText.toIntOrNull() != null,

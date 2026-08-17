@@ -141,7 +141,7 @@ class BleScaleManager(private val context: Context) {
 
     fun hasPermissions(): Boolean {
         val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.ACCESS_FINE_LOCATION)
         } else {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
@@ -186,6 +186,10 @@ class BleScaleManager(private val context: Context) {
         try {
             scanner?.startScan(null, settings, scanCallback)
             Log.d("BleScaleManager", "Bắt đầu quét BLE...")
+        } catch (e: SecurityException) {
+            Log.e("BleScaleManager", "SecurityException startScan: ${e.message}")
+            _status.value = BleStatus.ERROR
+            _isScanning.value = false
         } catch (e: Exception) {
             Log.e("BleScaleManager", "Lỗi startScan: ${e.message}")
             _status.value = BleStatus.ERROR
@@ -759,8 +763,14 @@ class BleScaleManager(private val context: Context) {
                 scanner?.startScan(null, settings, scanCallback)
                 _isScanning.value = true
                 Log.d("BleScaleManager", "Đã tiếp tục quét (app lên foreground).")
+            } catch (e: SecurityException) {
+                Log.e("BleScaleManager", "SecurityException resumeScan: ${e.message}")
+                _isScanning.value = false
+                _status.value = BleStatus.ERROR
             } catch (e: Exception) {
                 Log.e("BleScaleManager", "Lỗi resumeScan: ${e.message}")
+                _isScanning.value = false
+                _status.value = BleStatus.ERROR
             }
         } else {
             wasScanningBeforePause = false

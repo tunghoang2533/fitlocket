@@ -15,18 +15,22 @@ import androidx.compose.ui.Modifier
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.livedata.observeAsState
 import com.example.fitlocket.notifications.NotificationHelper
 import com.example.fitlocket.ui.screen.MainDashboard
 import com.example.fitlocket.ui.screen.LoginScreen
 import com.example.fitlocket.ui.screen.ProfileSetupScreen
 import com.example.fitlocket.ui.theme.FitLocketTheme
+import com.example.fitlocket.ui.util.ProvideScreenType
 import com.example.fitlocket.ui.viewmodel.FitViewModel
 import com.example.fitlocket.ui.viewmodel.AuthViewModel
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Alignment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 
 class MainActivity : ComponentActivity() {
 
@@ -92,42 +96,45 @@ class MainActivity : ComponentActivity() {
         requestPermissionLauncher.launch(permissions.toTypedArray())
 
         setContent {
-            val themeMode by viewModel.themeMode.observeAsState("SYSTEM")
+            val fitUiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val showLoginScreen by authViewModel.showLoginScreen.collectAsState()
+            val currentUser by authViewModel.currentUser.collectAsState()
+
+            val themeMode = fitUiState.themeMode
             val darkTheme = when (themeMode) {
                 "LIGHT" -> false
                 "DARK" -> true
                 else -> androidx.compose.foundation.isSystemInDarkTheme()
             }
-            val showLoginScreen by authViewModel.showLoginScreen.collectAsState()
-            val currentUser by authViewModel.currentUser.collectAsState()
-            val allUsers by viewModel.allUsers.observeAsState()
 
             FitLocketTheme(darkTheme = darkTheme) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    if (currentUser == null && showLoginScreen) {
-                        LoginScreen(
-                            onLoginSuccess = { authViewModel.onLoginSuccess() },
-                            onSkip = { authViewModel.skipLogin() }
-                        )
-                    } else {
-                        val users = allUsers
-                        if (users == null) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                            }
-                        } else if (users.isEmpty()) {
-                            ProfileSetupScreen(
-                                viewModel = viewModel,
-                                onSignOut = {
-                                    authViewModel.signOut()
-                                    viewModel.selectUser(0)
-                                }
+                ProvideScreenType {
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        if (currentUser == null && showLoginScreen) {
+                            LoginScreen(
+                                onLoginSuccess = { authViewModel.onLoginSuccess() },
+                                onSkip = { authViewModel.skipLogin() }
                             )
                         } else {
-                            MainDashboard()
+                            val users = fitUiState.allUsers
+                            if (fitUiState.isLoading) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                }
+                            } else if (users.isEmpty()) {
+                                ProfileSetupScreen(
+                                    viewModel = viewModel,
+                                    onSignOut = {
+                                        authViewModel.signOut()
+                                        viewModel.selectUser(0)
+                                    }
+                                )
+                            } else {
+                                MainDashboard()
+                            }
                         }
                     }
                 }

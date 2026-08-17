@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.fitlocket.data.database.AppDatabase
 import com.example.fitlocket.data.model.WaterEntry
+import com.example.fitlocket.data.repository.FirestoreRepository
 import com.example.fitlocket.data.repository.FitRepository
 import com.example.fitlocket.notifications.NotificationHelper
 import com.example.fitlocket.util.WaterGoalBus
@@ -25,6 +26,7 @@ data class WaterUiState(
 
 class WaterViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: FitRepository
+    private val firestoreRepo = FirestoreRepository()
 
     private val _uiState = MutableStateFlow(WaterUiState())
     val uiState: StateFlow<WaterUiState> = _uiState.asStateFlow()
@@ -38,14 +40,15 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
         // Lắng nghe sự kiện goal thay đổi từ FitViewModel (GoalsScreen)
         viewModelScope.launch {
             WaterGoalBus.events.collect { event ->
-                if (event.userId == currentUserId || currentUserId == 0) {
+                if (event.userId == currentUserId && currentUserId > 0) {
                     // Cập nhật local state ngay lập tức (không cần query DB)
                     _uiState.update { current ->
                         val total = current.todayTotalMl
+                        val progress = if (event.newGoalMl > 0) total.toFloat() / event.newGoalMl else 0f
                         current.copy(
                             dailyGoalMl = event.newGoalMl,
                             isGoalReached = total >= event.newGoalMl,
-                            progressPercent = (total.toFloat() / event.newGoalMl).coerceIn(0f, 1f)
+                            progressPercent = progress.let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0f, 1f) }
                         )
                     }
                 }
@@ -70,7 +73,7 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 // Đọc mục tiêu nước uống từ User entity
                 val user = withContext(Dispatchers.IO) {
-                    repository.getUserById(userId).first()
+                    repository.getUserById(userId).firstOrNull()
                 }
                 if (user == null) {
                     _uiState.update { it.copy(errorMessage = "Thành viên không tồn tại trong hệ thống.") }
@@ -85,11 +88,12 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
                     var wasGoalReached = false
                     _uiState.update { current ->
                         wasGoalReached = current.isGoalReached
+                        val progress = if (goalMl > 0) total.toFloat() / goalMl else 0f
                         current.copy(
                             todayTotalMl = total,
                             todayEntries = entries,
                             isGoalReached = total >= goalMl,
-                            progressPercent = (total.toFloat() / goalMl).coerceIn(0f, 1f)
+                            progressPercent = progress.let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0f, 1f) }
                         )
                     }
 
@@ -129,7 +133,7 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val userExists = withContext(Dispatchers.IO) {
-                    repository.getUserById(userId).first() != null
+                    repository.getUserById(userId).firstOrNull() != null
                 }
                 if (!userExists) {
                     _uiState.update { it.copy(errorMessage = "Thành viên không tồn tại trong hệ thống.") }
@@ -139,6 +143,8 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) {
                     repository.insertWaterEntry(entry)
                 }
+                // Push lên Firestore
+                try { firestoreRepo.pushWaterEntry(entry) } catch (e: Exception) { android.util.Log.e("WaterVM", "pushWaterEntry failed", e) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = "Lỗi lưu dữ liệu: ${e.message}") }
             }
@@ -152,6 +158,8 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) {
                     repository.deleteWaterEntry(entry)
                 }
+                // Xoá khỏi Firestore
+                try { firestoreRepo.deleteWaterEntry(entry) } catch (e: Exception) { android.util.Log.e("WaterVM", "deleteWaterEntry failed", e) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = "Lỗi xoá dữ liệu: ${e.message}") }
             }
@@ -162,8 +170,9 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
      * Đổi mục tiêu nước uống (ml/ngày) — cập nhật cả User entity.
      * [userId] bắt buộc phải > 0 để persist xuống DB, nếu không trả về lỗi.
      */
-    fun setDailyGoal(goalMl: Int, userId: Int) {
-        if (userId <= 0) {
+    fun setDailyGoal(goalMl: Int, userId: Int = 0) {
+        val targetUserId = if (userId > 0) userId else currentUserId
+        if (targetUserId <= 0) {
             _uiState.update { it.copy(errorMessage = "Tài khoản không hợp lệ.") }
             return
         }
@@ -175,7 +184,7 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val userExists = withContext(Dispatchers.IO) {
-                    repository.getUserById(userId).first() != null
+                    repository.getUserById(targetUserId).firstOrNull() != null
                 }
                 if (!userExists) {
                     _uiState.update { it.copy(errorMessage = "Thành viên không tồn tại trong hệ thống.") }
@@ -183,14 +192,15 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _uiState.update { current ->
                     val total = current.todayTotalMl
+                    val progress = if (goalMl > 0) total.toFloat() / goalMl else 0f
                     current.copy(
                         dailyGoalMl = goalMl,
                         isGoalReached = total >= goalMl,
-                        progressPercent = (total.toFloat() / goalMl).coerceIn(0f, 1f)
+                        progressPercent = progress.let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0f, 1f) }
                     )
                 }
                 withContext(Dispatchers.IO) {
-                    repository.updateDailyWaterGoal(userId, goalMl)
+                    repository.updateDailyWaterGoal(targetUserId, goalMl)
                 }
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = "Lỗi lưu mục tiêu: ${e.message}") }

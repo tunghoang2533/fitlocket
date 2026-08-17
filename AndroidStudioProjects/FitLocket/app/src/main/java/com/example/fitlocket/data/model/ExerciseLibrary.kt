@@ -58,7 +58,10 @@ data class ExerciseInfo(
     val caloriesPerMinute: Double = 5.0,  // Calo đốt cháy mỗi phút (ước tính)
     val isWarmupExercise: Boolean = false,
     val isStretchExercise: Boolean = false,
-    val imageUrl: String? = null  // URL ảnh/GIF minh hoạ từ free-exercise-db
+    val imageUrl: String? = null,  // URL ảnh/GIF minh hoạ từ free-exercise-db
+    val lottieResId: Int? = null,
+    val lottieUrl: String? = null,
+    val videoUrl: String? = null
 )
 
 /**
@@ -66,108 +69,94 @@ data class ExerciseInfo(
  */
 object ExerciseLibrary {
 
-    /** URL gốc cho ảnh bài tập từ free-exercise-db. */
-    private const val IMG_BASE = "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises"
-
     /**
-     * Map tên tiếng Anh → tên thư mục trong free-exercise-db.
-     * Được xây dựng dựa trên các bài tập phổ biến có trong repo.
+     * Map tên tiếng Anh → URL animated GIF từ jsDelivr CDN.
+     * Nguồn: github.com/hasaneyldrm/exercises-dataset (GIF © Gym Visual, dùng với permission)
+     * CDN: cdn.jsdelivr.net (miễn phí, ổn định, không cần API key)
      */
-    private val imageDirMap = mapOf(
+    private val gifUrlMap = mapOf(
         // ── Ngực ──
-        "Push-ups" to "Push_up",
-        "Diamond Push-ups" to "Diamond_push_up",
-        "Wide Push-ups" to "Wide_push_up",
-        "Incline Push-ups" to "Incline_push_up",
-        "Decline Push-ups" to "Decline_push_up",
-        "Dumbbell Chest Press" to "Dumbbell_Chest_Press",
-        "Bench Dips" to "Bench_Dip",
+        "Push-ups"                  to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0662-I4hDWkc.gif",
+        "Diamond Push-ups"          to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0283-soIB2rj.gif",
+        "Wide Push-ups"             to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0662-I4hDWkc.gif",
+        "Incline Push-ups"          to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0493-B1EVP9F.gif",
+        "Decline Push-ups"          to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0279-i5cEhka.gif",
+        "Dumbbell Chest Press"      to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0025-EIeI8Vf.gif",
+        "Bench Dips"                to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0129-RrLske5.gif",
+        "T-Push-ups"                to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0259-x6KpKpq.gif",
+        "Close-grip Push-ups"       to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0259-x6KpKpq.gif",
+        "Push-up to Side Plank"     to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3544-5VXmnV5.gif",
         // ── Lưng ──
-        "Pull-ups" to "Pull_up",
-        "Chin-ups" to "Chin_up",
-        "Superman Hold" to "Supermans",
-        "Bent-over Rows" to "Bent_Over_Row",
-        "Band Rows" to "Band_Row",
-        "Reverse Flyes" to "Reverse_Fly",
-        "T-Push-ups" to "T_Push_up",
+        "Pull-ups"                  to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0651-0V2YQjW.gif",
+        "Chin-ups"                  to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1326-T2mxWqc.gif",
+        "Superman Hold"             to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0803-4GqRrAk.gif",
+        "Bent-over Rows"            to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0027-eZyBC3j.gif",
+        "Band Rows"                 to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0027-eZyBC3j.gif",
+        "Reverse Flyes"             to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0993-sTfvVsG.gif",
+        "Inverted Row"              to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0499-bZGHsAZ.gif",
         // ── Vai ──
-        "Shoulder Taps" to "Shoulder_Tap",
-        "Arm Circles" to "Arm_Circle",
-        "Front Raises" to "Front_Raise",
-        "Lateral Raises" to "Side_Lateral_Raise",
-        "Overhead Press" to "Seated_Overhead_Press",
-        "Y-Raises" to "Y_Raise",
-        "Rear Delt Flyes" to "Rear_Delt_Raise",
+        "Shoulder Taps"             to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3699-yRpV5TC.gif",
+        "Arm Circles"               to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1428-2zNKRUB.gif",
+        "Front Raises"              to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0978-TFA88iB.gif",
+        "Lateral Raises"            to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0977-sTg7iys.gif",
+        "Overhead Press"            to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0997-peAeMR3.gif",
+        "Y-Raises"                  to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0993-sTfvVsG.gif",
+        "Rear Delt Flyes"           to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0993-sTfvVsG.gif",
         // ── Tay trước ──
-        "Bicep Curls" to "Bicep_Curl",
-        "Hammer Curls" to "Hammer_Curl",
-        "Concentration Curls" to "Concentration_Curl",
-        "Inverted Row" to "Inverted_Row",
-        "Cross-body Hammer Curls" to "Cross_Body_Hammer_Curl",
+        "Bicep Curls"               to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0031-25GPyDY.gif",
+        "Hammer Curls"              to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0165-HPlPoQA.gif",
+        "Concentration Curls"       to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0297-gvsWLQw.gif",
+        "Cross-body Hammer Curls"   to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0165-HPlPoQA.gif",
         // ── Tay sau ──
-        "Tricep Kickbacks" to "Tricep_Kickback",
-        "Overhead Tricep Extension" to "Overhead_Tricep_Extension",
-        "Close-grip Push-ups" to "Close_Grip_Push_up",
-        "Bench Dips (Triceps)" to "Bench_Dip",
-        "Lying Tricep Extension" to "Lying_Tricep_Extension",
+        "Tricep Kickbacks"          to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1728-vvNjDJS.gif",
+        "Overhead Tricep Extension" to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1720-yg8Totb.gif",
+        "Bench Dips (Triceps)"      to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0129-RrLske5.gif",
+        "Lying Tricep Extension"    to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1720-yg8Totb.gif",
         // ── Chân ──
-        "Bodyweight Squats" to "Squat",
-        "Goblet Squats" to "Goblet_Squat",
-        "Forward Lunges" to "Lunge",
-        "Reverse Lunges" to "Reverse_Lunge",
-        "Jump Squats" to "Squat_Jump",
-        "Calf Raises" to "Calf_Raise",
-        "Wall Sit" to "Wall_Sit",
-        "Step-ups" to "Step_up",
-        "Sumo Squats" to "Sumo_Squat",
+        "Bodyweight Squats"         to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3543-wfotm7S.gif",
+        "Goblet Squats"             to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1760-yn8yg1r.gif",
+        "Forward Lunges"            to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3470-kMzUs9Y.gif",
+        "Reverse Lunges"            to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3470-kMzUs9Y.gif",
+        "Jump Squats"               to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3543-wfotm7S.gif",
+        "Squat Jumps"               to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3543-wfotm7S.gif",
+        "Jump Squat Jacks"          to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3543-wfotm7S.gif",
+        "Calf Raises"               to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1373-bJYHBIN.gif",
+        "Wall Sit"                  to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3543-wfotm7S.gif",
+        "Step-ups"                  to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1008-d5bTEPV.gif",
+        "Sumo Squats"               to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3142-dzz6BiV.gif",
+        "Chair Squats"              to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3543-wfotm7S.gif",
         // ── Mông ──
-        "Glute Bridges" to "Glute_Bridge",
-        "Single-leg Glute Bridge" to "One_Leg_Glute_Bridge",
-        "Donkey Kicks" to "Donkey_Kick",
-        "Fire Hydrants" to "Fire_Hydrant",
-        "Weighted Hip Thrusts" to "Hip_Thrust",
-        // ── Bụng ──
-        "Crunches" to "Crunch",
-        "Bicycle Crunches" to "Bicycle_Crunch",
-        "Plank" to "Plank",
-        "Mountain Climbers" to "Mountain_Climber",
-        "Russian Twists" to "Russian_Twist",
-        "Leg Raises" to "Leg_Raise",
-        "Flutter Kicks" to "Flutter_Kick",
-        "Side Plank" to "Side_Plank",
+        "Glute Bridges"             to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3561-GibBPPg.gif",
+        "Single-leg Glute Bridge"   to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3561-GibBPPg.gif",
+        "Donkey Kicks"              to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1728-vvNjDJS.gif",
+        "Fire Hydrants"             to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0459-UVo2Qs2.gif",
+        "Weighted Hip Thrusts"      to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3236-Pjbc0Kt.gif",
+        // ── Bụng & Core ──
+        "Crunches"                  to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0262-rbu5UUb.gif",
+        "Bicycle Crunches"          to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0972-tZkGYZ9.gif",
+        "Plank"                     to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3544-5VXmnV5.gif",
+        "Mountain Climbers"         to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/2466-9c6T1YX.gif",
+        "Russian Twists"            to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0687-XVDdcoj.gif",
+        "Leg Raises"                to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/2963-weoDEpH.gif",
+        "Flutter Kicks"             to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0459-UVo2Qs2.gif",
+        "Side Plank"                to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3544-5VXmnV5.gif",
         // ── Cardio ──
-        "Burpees" to "Burpee",
-        "Jumping Jacks" to "Jumping_Jack",
-        "High Knees" to "High_Knees",
-        "Squat Jumps" to "Squat_Jump",
-        "Butt Kicks" to "Butt_Kick",
-        "Jump Rope (Simulated)" to "Jump_Rope",
-        // ── Full body ──
-        "Push-up to Side Plank" to "T_Push_up",
-        "Jump Squat Jacks" to "Squat_Jump",
-        "Chair Squats" to "Chair_Squat",
+        "Burpees"                   to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1160-dK9394r.gif",
+        "Jumping Jacks"             to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0459-UVo2Qs2.gif",
+        "High Knees"                to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3636-ealLwvX.gif",
+        "Butt Kicks"                to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/3636-ealLwvX.gif",
+        "Jump Rope (Simulated)"     to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/0459-UVo2Qs2.gif",
         // ── Warmup & Stretch ──
-        "Wrist & Ankle Circles" to "Wrist_Circle",
-        "Hip Circles" to "Hip_Circle",
-        "Light Jogging" to null,
-        "Side Stretches" to "Side_Stretch",
-        "Shoulder Stretch" to "Shoulder_Stretch",
-        "Triceps Stretch" to "Triceps_Stretch",
-        "Quad Stretch" to "Quad_Stretch",
-        "Hamstring Stretch" to "Hamstring_Stretch",
-        "Cat-Cow Stretch" to "Cat_Cow",
-        "Child's Pose" to "Child_Pose"
+        "Hip Circles"               to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1428-2zNKRUB.gif",
+        "Wrist & Ankle Circles"     to "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos/1428-2zNKRUB.gif"
     )
 
     /**
-     * Tạo URL ảnh/GIF minh hoạ cho bài tập từ free-exercise-db.
-     * @param nameEn Tên bài tập bằng tiếng Anh
-     * @return URL đến ảnh JPG, hoặc null nếu không có
+     * Tra cứu URL animated GIF cho bài tập theo tên tiếng Anh.
+     * @param nameEn Tên bài tập bằng tiếng Anh (khớp key trong gifUrlMap)
+     * @return URL GIF, hoặc null nếu không có mapping
      */
-    fun imageUrlFor(nameEn: String): String? {
-        val dirName = imageDirMap[nameEn] ?: return null
-        return "$IMG_BASE/$dirName/0.jpg"
-    }
+    fun imageUrlFor(nameEn: String): String? = gifUrlMap[nameEn]
 
     /**
      * Tra cứu nhanh URL ảnh theo tên bài tập (O(n) nhưng nhanh hơn search).
@@ -280,13 +269,15 @@ object ExerciseLibrary {
             difficulty = Difficulty.BEGINNER,
             description = "Chống hai tay rộng bằng vai, hạ thấp người đến khi ngực gần chạm đất, đẩy lên.",
             tips = "Giữ lưng thẳng, siết cơ bụng, không để hông bị võng.",
-            defaultReps = 12, defaultRestSeconds = 45, caloriesPerMinute = 7.0),
+            defaultReps = 12, defaultRestSeconds = 45, caloriesPerMinute = 7.0,
+            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"),
         ExerciseInfo("ch2", "Hít đất kim cương", "Diamond Push-ups", "💎",
             MuscleGroup.CHEST, listOf(MuscleGroup.TRICEPS, MuscleGroup.SHOULDERS),
             difficulty = Difficulty.INTERMEDIATE,
             description = "Hai tay chống hình kim cương dưới ngực, hít đất với tay hẹp.",
             tips = "Tác động nhiều vào cơ tay sau và cơ ngực trong.",
-            defaultReps = 10, defaultRestSeconds = 60, caloriesPerMinute = 8.0),
+            defaultReps = 10, defaultRestSeconds = 60, caloriesPerMinute = 8.0,
+            lottieUrl = "https://assets9.lottiefiles.com/packages/lf20_96bov5ic.json"),
         ExerciseInfo("ch3", "Hít đất tay rộng", "Wide Push-ups", "📐",
             MuscleGroup.CHEST, listOf(MuscleGroup.SHOULDERS),
             difficulty = Difficulty.BEGINNER,

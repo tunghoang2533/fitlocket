@@ -1,6 +1,7 @@
 package com.example.fitlocket.data.dao
 
 import androidx.room.*
+import androidx.paging.PagingSource
 import com.example.fitlocket.data.model.*
 import kotlinx.coroutines.flow.Flow
 
@@ -39,6 +40,10 @@ interface FitDao {
     /** Cập nhật cân nặng gần nhất cho thành viên. */
     @Query("UPDATE user_table SET lastWeight = :weight WHERE id = :userId")
     suspend fun updateLastWeight(userId: Int, weight: Double)
+
+    /** Cập nhật thông tin dị ứng, bệnh lý và sở thích ăn uống cho thành viên. */
+    @Query("UPDATE user_table SET allergies = :allergies, medicalConditions = :medicalConditions, dietaryPreferences = :dietaryPreferences WHERE id = :userId")
+    suspend fun updateUserHealthProfile(userId: Int, allergies: String?, medicalConditions: String?, dietaryPreferences: String?)
 
     // ─── Weight Metrics / Chỉ số cân ───
 
@@ -115,11 +120,17 @@ interface FitDao {
     @Query("SELECT * FROM workout_sessions WHERE userId = :userId ORDER BY timestamp DESC")
     fun getWorkoutSessionsByUserId(userId: Int): Flow<List<WorkoutSession>>
 
+    @Query("SELECT * FROM workout_sessions WHERE userId = :userId ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun getRecentWorkoutSessions(userId: Int, limit: Int): List<WorkoutSession>
+
     @Query("SELECT * FROM workout_sessions ORDER BY timestamp DESC")
     fun getAllWorkoutSessions(): Flow<List<WorkoutSession>>
 
     @Delete
     suspend fun deleteWorkoutSession(session: WorkoutSession)
+
+    @Query("DELETE FROM workout_sessions WHERE userId = :userId")
+    suspend fun deleteWorkoutSessionsByUserId(userId: Int)
 
     // ─── XP & Workout Count ───
 
@@ -207,6 +218,10 @@ interface FitDao {
     @Query("SELECT COALESCE(SUM(amountCalories), 0) FROM calorie_entries WHERE userId = :userId AND timestamp >= :startOfDay AND timestamp < :endOfDay")
     suspend fun getTotalCaloriesForDay(userId: Int, startOfDay: Long, endOfDay: Long): Int
 
+    /** Lấy tất cả entries trong khoảng thời gian [startTime, endTime) — dùng cho weekly/monthly batch query */
+    @Query("SELECT * FROM calorie_entries WHERE userId = :userId AND timestamp >= :startTime AND timestamp < :endTime ORDER BY timestamp ASC")
+    suspend fun getCalorieEntriesInRange(userId: Int, startTime: Long, endTime: Long): List<CalorieEntry>
+
     @Query("SELECT * FROM calorie_entries WHERE userId = :userId ORDER BY timestamp DESC")
     fun getAllCalorieEntries(userId: Int): Flow<List<CalorieEntry>>
 
@@ -252,4 +267,21 @@ interface FitDao {
 
     @Query("DELETE FROM custom_workout_days")
     suspend fun deleteAllCustomWorkoutDays()
+
+    // ─── Paging Queries ───
+
+    @Query("SELECT * FROM weight_metrics WHERE userId = :userId ORDER BY timestamp DESC")
+    fun getWeightMetricsPaging(userId: Int): PagingSource<Int, WeightMetric>
+
+    @Query("SELECT * FROM calorie_entries WHERE userId = :userId ORDER BY timestamp DESC")
+    fun getCalorieEntriesPaging(userId: Int): PagingSource<Int, CalorieEntry>
+
+    @Query("SELECT * FROM water_entries WHERE userId = :userId ORDER BY timestamp DESC")
+    fun getWaterEntriesPaging(userId: Int): PagingSource<Int, WaterEntry>
+
+    @Query("SELECT * FROM media_posts WHERE userId = :userId ORDER BY timestamp DESC")
+    fun getPostsPaging(userId: Int): PagingSource<Int, MediaPost>
+
+    @Query("SELECT * FROM workout_sessions WHERE userId = :userId ORDER BY timestamp DESC")
+    fun getWorkoutSessionsPaging(userId: Int): PagingSource<Int, WorkoutSession>
 }

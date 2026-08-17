@@ -431,6 +431,83 @@ fun GoalsScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+
+                        // ── Còn X kg nữa ──
+                        if (targetWeightVal > 0 && currentWeight != targetWeightVal) {
+                            HorizontalDivider(modifier = Modifier.padding(start = 68.dp), color = Color(0xFFF0F0F0), thickness = 0.5.dp)
+                            val remainingAbs = Math.abs(targetWeightVal - currentWeight)
+                            val isGaining = targetWeightVal > currentWeight
+                            val remainingText = if (isGaining) {
+                                "Còn ${String.format("%.1f", remainingAbs)}Kg nữa"
+                            } else {
+                                "Còn ${String.format("%.1f", remainingAbs)}Kg nữa"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF9800).copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(if (isGaining) "⬆️" else "⬇️", fontSize = 18.sp)
+                                }
+                                Spacer(Modifier.width(16.dp))
+                                Text(
+                                    "Còn lại để đạt mục tiêu",
+                                    color = textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    remainingText,
+                                    color = Color(0xFFFF9800),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        // ── Dự kiến đạt ngày ──
+                        if (targetWeightDate.isNotBlank()) {
+                            HorizontalDivider(modifier = Modifier.padding(start = 68.dp), color = Color(0xFFF0F0F0), thickness = 0.5.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF4CAF50).copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("🎯", fontSize = 18.sp)
+                                }
+                                Spacer(Modifier.width(16.dp))
+                                Text(
+                                    "Dự kiến đạt ngày",
+                                    color = textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    targetWeightDate,
+                                    color = Color(0xFF4CAF50),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
 

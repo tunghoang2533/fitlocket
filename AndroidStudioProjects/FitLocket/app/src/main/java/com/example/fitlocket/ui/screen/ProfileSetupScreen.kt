@@ -153,6 +153,7 @@ fun ProfileSetupScreen(
                         hipCircumference = null
                     )
                     viewModel.saveUser(defaultUser)
+                    viewModel.startTour()
                 }) {
                     Text("Vẫn bỏ qua", color = Color(0xFFF44336), fontWeight = FontWeight.Bold)
                 }
@@ -467,6 +468,7 @@ fun ProfileSetupScreen(
                         dailyCalorieGoal = 2200
                     )
                     viewModel.saveUser(newUser)
+                    viewModel.startTour()
                     sharedPrefs.edit().putLong("birthday_0", birthDateCal.timeInMillis).apply()
                     savedSuccess = true
                 },
@@ -533,7 +535,7 @@ private fun InfoFieldRow(
         }
         Icon(
             imageVector = Icons.Default.ChevronRight,
-            contentDescription = null,
+            contentDescription = "Xem thêm",
             tint = Color(0xFFCCCCCC),
             modifier = Modifier.size(18.dp)
         )

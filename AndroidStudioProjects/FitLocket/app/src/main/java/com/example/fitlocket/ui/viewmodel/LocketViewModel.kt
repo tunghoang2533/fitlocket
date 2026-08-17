@@ -6,8 +6,10 @@ import androidx.lifecycle.*
 import com.example.fitlocket.data.database.AppDatabase
 import com.example.fitlocket.data.model.MediaPost
 import com.example.fitlocket.data.repository.FitRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
@@ -78,10 +80,42 @@ class LocketViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onImageCaptured(uri: Uri) {
+        // Lưu URI tạm thời để hiển thị preview ngay lập tức
         _uiState.update { it.copy(capturedImageUri = uri) }
+        
+        // Copy ảnh vào internal storage ngay lập tức để tránh content URI bị thu hồi
+        // khi app chuyển sang background hoặc bị kill
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val postsDir = File(app.filesDir, "posts")
+            if (!postsDir.exists()) postsDir.mkdirs()
+            val destFile = File(postsDir, "post_${System.currentTimeMillis()}.jpg")
+            try {
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    java.io.FileOutputStream(destFile).use { output -> input.copyTo(output) }
+                }
+                if (destFile.exists()) {
+                    val localUri = Uri.fromFile(destFile)
+                    // Cập nhật UI state với URI local (file://) thay vì content://
+                    _uiState.update { it.copy(capturedImageUri = localUri) }
+                    android.util.Log.d("LocketViewModel", "Copied image to internal storage: ${destFile.absolutePath}")
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("LocketViewModel", "Failed to immediately copy image to local storage", e)
+                // Giữ lại URI gốc — uploadPost() sẽ thử copy lại
+            }
+        }
     }
 
     fun retakePhoto() {
+        // Xoá ảnh tạm đã copy vào internal storage (nếu có)
+        val currentUri = _uiState.value.capturedImageUri
+        if (currentUri != null && currentUri.scheme == "file") {
+            try {
+                val file = File(currentUri.path ?: "")
+                if (file.exists()) file.delete()
+            } catch (_: Exception) {}
+        }
         _uiState.update { it.copy(capturedImageUri = null) }
     }
 
@@ -91,21 +125,24 @@ class LocketViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _uiState.update { it.copy(isUploading = true) }
 
-            // Copy ảnh vào internal storage để tránh content URI bị thu hồi
             val app = getApplication<Application>()
-            val postsDir = File(app.filesDir, "posts")
-            if (!postsDir.exists()) postsDir.mkdirs()
-            val destFile = File(postsDir, "post_${System.currentTimeMillis()}.jpg")
-            try {
-                app.contentResolver.openInputStream(uri)?.use { input ->
-                    java.io.FileOutputStream(destFile).use { output -> input.copyTo(output) }
+            val (imagePath, destFile) = withContext(Dispatchers.IO) {
+                // Copy ảnh vào internal storage để tránh content URI bị thu hồi
+                val postsDir = File(app.filesDir, "posts")
+                if (!postsDir.exists()) postsDir.mkdirs()
+                val destFile = File(postsDir, "post_${System.currentTimeMillis()}.jpg")
+                try {
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        java.io.FileOutputStream(destFile).use { output -> input.copyTo(output) }
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("LocketViewModel", "Failed to copy image to local storage", e)
+                    // Fallback: dùng URI gốc nếu copy thất bại
+                    destFile.delete()
                 }
-            } catch (e: Exception) {
-                android.util.Log.e("LocketViewModel", "Failed to copy image to local storage", e)
-                // Fallback: dùng URI gốc nếu copy thất bại
-                destFile.delete()
+                val path = if (destFile.exists()) destFile.absolutePath else uri.toString()
+                Pair(path, destFile)
             }
-            val imagePath = if (destFile.exists()) destFile.absolutePath else uri.toString()
 
             var user: com.google.firebase.auth.FirebaseUser? = null
             var storage: com.google.firebase.storage.FirebaseStorage? = null

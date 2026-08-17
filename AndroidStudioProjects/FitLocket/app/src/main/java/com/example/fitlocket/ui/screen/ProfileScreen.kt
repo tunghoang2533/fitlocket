@@ -27,7 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.livedata.observeAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -84,8 +84,9 @@ fun ProfileScreen(
     viewModel: FitViewModel = viewModel(),
     authViewModel: AuthViewModel = viewModel()
 ) {
-    val currentUser by viewModel.currentUser.observeAsState()
-    val allUsers by viewModel.allUsers.observeAsState(emptyList())
+    val fitUiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val currentUser = fitUiState.currentUser
+    val allUsers = fitUiState.allUsers
     val adminUser = remember(currentUser, allUsers) {
         currentUser ?: allUsers.firstOrNull()
     }
@@ -356,8 +357,11 @@ fun ProfileScreen(
     if (showMemberSheet) {
         AddMemberBottomSheet(
             onDismiss = { showMemberSheet = false },
-            onSave = { name, height, age, gender, goal, avatar, neckCm, waistCm, hipCm ->
-                viewModel.addNewMember(name, height, age, gender, goal, avatar, neckCm, waistCm, hipCm)
+            onSave = { name, height, age, gender, goal, avatar, neckCm, waistCm, hipCm, allergies, medicalConditions, dietaryPreferences ->
+                viewModel.addNewMember(
+                    name, height, age, gender, goal, avatar, neckCm, waistCm, hipCm,
+                    allergies, medicalConditions, dietaryPreferences
+                )
                 showMemberSheet = false
             }
         )
@@ -397,8 +401,8 @@ fun ProfileScreen(
     }
 
     // ─── NỘI DUNG CHÍNH ───
-    val showAppTour by viewModel.showAppTour.observeAsState(false)
-    val tourStep by viewModel.tourStep.observeAsState(1)
+    val showAppTour = fitUiState.showAppTour
+    val tourStep = fitUiState.tourStep
     var profileHeaderBounds by remember { mutableStateOf<Rect?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -431,6 +435,7 @@ fun ProfileScreen(
                     viewModel.startTour()
                 },
                 viewModel = viewModel,
+                themeMode = fitUiState.themeMode,
                 onHeaderPositioned = { bounds ->
                     profileHeaderBounds = bounds
                 }
@@ -466,7 +471,7 @@ fun ProfileScreen(
             )
 
             ProfileTab.HEATMAP -> WorkoutHeatmapScreen(
-                sessions = viewModel.workoutSessions.observeAsState(emptyList()).value,
+                sessions = fitUiState.workoutSessions,
                 adminUser = adminUser,
                 onBack = { currentTab = ProfileTab.MAIN }
             )
@@ -535,6 +540,7 @@ private fun ProfileMainScreen(
     onSignOutClick: () -> Unit = {},
     onReplayTourClick: () -> Unit = {},
     viewModel: FitViewModel? = null,
+    themeMode: String = "SYSTEM",
     onHeaderPositioned: (Rect) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -557,7 +563,7 @@ private fun ProfileMainScreen(
     var hasWorkedOutToday by remember { mutableStateOf(true) }
     var reminderLoaded by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
-    val themeMode by (viewModel?.themeMode?.observeAsState("SYSTEM") ?: remember { mutableStateOf("SYSTEM") })
+    val themeMode = themeMode
     val vm = viewModel
     LaunchedEffect(adminUser?.id) {
         if (vm != null) {
@@ -596,7 +602,60 @@ private fun ProfileMainScreen(
             )
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(16.dp))
+
+        // ===== HỒ SƠ SỨC KHỎE & DỊ ỨNG =====
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("🩺", fontSize = 18.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Hồ sơ sức khỏe & Dị ứng",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1A1A1A)
+                        )
+                    }
+                    TextButton(onClick = onEditInfoClick) {
+                        Text("Sửa", color = Color(0xFF0288D1), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+
+                val allergiesText = adminUser?.allergies.takeIf { !it.isNullOrBlank() } ?: "Không có (An toàn)"
+                val conditionsText = adminUser?.medicalConditions.takeIf { !it.isNullOrBlank() } ?: "Bình thường"
+                val preferencesText = adminUser?.dietaryPreferences.takeIf { !it.isNullOrBlank() } ?: "Tự do / Bình thường"
+
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Text("⚠️ Dị ứng: ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE53935))
+                    Text(allergiesText, fontSize = 13.sp, color = if (adminUser?.allergies.isNullOrBlank()) Color(0xFF757575) else Color(0xFFD32F2F), fontWeight = FontWeight.Medium)
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Text("🏥 Bệnh lý: ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1976D2))
+                    Text(conditionsText, fontSize = 13.sp, color = Color(0xFF424242))
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Text("🥗 Chế độ ăn: ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF388E3C))
+                    Text(preferencesText, fontSize = 13.sp, color = Color(0xFF424242))
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
 
         // ===== DANH SÁCH MENU =====
         Card(
@@ -1321,7 +1380,7 @@ private fun ProfileHeader(
                     )
                 } else {
                     Text(
-                        text = userName.first().uppercase(),
+                        text = (userName.firstOrNull() ?: 'U').toString().uppercase(),
                         fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -1375,7 +1434,7 @@ private fun MenuItemRow(
         }
         Icon(
             imageVector = Icons.Default.ChevronRight,
-            contentDescription = null,
+            contentDescription = "Xem thêm",
             tint = Color(0xFFCCCCCC),
             modifier = Modifier.size(20.dp)
         )
@@ -1558,7 +1617,7 @@ private fun MemberCard(
                     )
                 } else {
                     Text(
-                        text = member.name.first().uppercase(),
+                        text = (member.name.firstOrNull() ?: 'U').toString().uppercase(),
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         color = avatarTextColor
@@ -1648,6 +1707,9 @@ private fun EditInfoScreen(
     var neckCm by remember(user) { mutableStateOf(user?.neckCircumference?.toString() ?: "") }
     var waistCm by remember(user) { mutableStateOf(user?.waistCircumference?.toString() ?: "") }
     var hipCm by remember(user) { mutableStateOf(user?.hipCircumference?.toString() ?: "") }
+    var allergies by remember(user) { mutableStateOf(user?.allergies ?: "") }
+    var medicalConditions by remember(user) { mutableStateOf(user?.medicalConditions ?: "") }
+    var dietaryPreferences by remember(user) { mutableStateOf(user?.dietaryPreferences ?: "") }
     var savedSuccess by remember { mutableStateOf(false) }
 
     // Gallery + Camera for avatar in edit screen
@@ -1860,7 +1922,7 @@ private fun EditInfoScreen(
                                     )
                                 } else {
                                     Text(
-                                        text = user?.name?.first()?.uppercase() ?: "?",
+                                        text = user?.name?.firstOrNull()?.toString()?.uppercase() ?: "U",
                                         color = Color.White,
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.Bold
@@ -1996,6 +2058,68 @@ private fun EditInfoScreen(
                 }
             }
 
+            Spacer(Modifier.height(20.dp))
+
+            // ===== HỒ SƠ SỨC KHỎE & DỊ ỨNG =====
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Hồ sơ Sức khỏe & Dị ứng", color = Color(0xFF0288D1), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("Giúp MasterChef AI từ chối món ăn gây dị ứng và tư vấn dinh dưỡng an toàn", color = Color(0xFF999999), fontSize = 11.sp)
+                    Spacer(Modifier.height(12.dp))
+
+                    OutlinedTextField(
+                        value = allergies,
+                        onValueChange = { allergies = it },
+                        label = { Text("Dị ứng thực phẩm (ví dụ: Tôm, Hải sản, Đậu phộng)") },
+                        placeholder = { Text("Tôm, Hải sản, Đậu phộng...") },
+                        singleLine = false,
+                        maxLines = 3,
+                        colors = editFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    val commonAllergies = listOf("Tôm", "Hải sản", "Cua", "Cá", "Sữa", "Trứng", "Đậu phộng", "Đậu nành", "Nấm", "Gluten")
+                    Text("Chọn nhanh dị ứng:", fontSize = 11.sp, color = Color.Gray)
+                    Spacer(Modifier.height(4.dp))
+                    OptInChipRow(
+                        options = commonAllergies,
+                        selectedText = allergies,
+                        onUpdate = { allergies = it }
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    OutlinedTextField(
+                        value = medicalConditions,
+                        onValueChange = { medicalConditions = it },
+                        label = { Text("Tình trạng sức khỏe / Bệnh lý (ví dụ: Tiểu đường, Cao huyết áp)") },
+                        placeholder = { Text("Tiểu đường, Cao huyết áp...") },
+                        singleLine = false,
+                        maxLines = 3,
+                        colors = editFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    OutlinedTextField(
+                        value = dietaryPreferences,
+                        onValueChange = { dietaryPreferences = it },
+                        label = { Text("Chế độ / Sở thích ăn uống (ví dụ: Ăn chay, Low-carb, Ít muối)") },
+                        placeholder = { Text("Ăn chay, Low-carb, Ít muối...") },
+                        singleLine = false,
+                        maxLines = 3,
+                        colors = editFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
             Spacer(Modifier.height(24.dp))
 
             // Nút Lưu
@@ -2019,9 +2143,20 @@ private fun EditInfoScreen(
                         workoutCount = user?.workoutCount ?: 0,
                         dailyStepGoal = user?.dailyStepGoal ?: 10000,
                         dailyWaterGoalMl = user?.dailyWaterGoalMl ?: 2000,
-                        dailyCalorieGoal = user?.dailyCalorieGoal ?: 2200
+                        dailyCalorieGoal = user?.dailyCalorieGoal ?: 2200,
+                        allergies = allergies.trim().ifEmpty { null },
+                        medicalConditions = medicalConditions.trim().ifEmpty { null },
+                        dietaryPreferences = dietaryPreferences.trim().ifEmpty { null }
                     )
                     viewModel.saveUser(updatedUser)
+                    if (user != null && user.id > 0) {
+                        viewModel.updateUserHealthProfile(
+                            user.id,
+                            allergies.trim().ifEmpty { null },
+                            medicalConditions.trim().ifEmpty { null },
+                            dietaryPreferences.trim().ifEmpty { null }
+                        )
+                    }
                     sharedPrefs.edit().putLong("birthday_${user?.id ?: 0}", birthDateCal.timeInMillis).apply()
                     savedSuccess = true
                 },
@@ -2092,7 +2227,7 @@ private fun InfoFieldRow(
         }
         Icon(
             imageVector = Icons.Default.ChevronRight,
-            contentDescription = null,
+            contentDescription = "Xem thêm",
             tint = Color(0xFFCCCCCC),
             modifier = Modifier.size(18.dp)
         )
@@ -2317,7 +2452,7 @@ private fun WidgetConfigScreen(
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF44336)),
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF44336).copy(alpha = 0.4f))
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Refresh, contentDescription = "Đặt lại", modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("ĐẶT LẠI MẶC ĐỊNH", fontWeight = FontWeight.Bold)
             }
@@ -2508,7 +2643,7 @@ private fun ReminderSettingsDialog(
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         Icons.Default.ChevronRight,
-                        contentDescription = null,
+                        contentDescription = "Chọn giờ",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                         modifier = Modifier.size(18.dp)
                     )
@@ -2568,9 +2703,10 @@ private fun HealthConnectSettingsScreen(
     onBack: () -> Unit,
     onRequestPermissions: () -> Unit
 ) {
-    val healthSyncMessage by viewModel.healthSyncMessage.observeAsState()
-    val healthConnectEnabled by viewModel.healthConnectEnabled.observeAsState(false)
-    val healthConnectAvailable by viewModel.healthConnectAvailable.observeAsState(false)
+    val fitUiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val healthSyncMessage = fitUiState.healthSyncMessage
+    val healthConnectEnabled = fitUiState.healthConnectEnabled
+    val healthConnectAvailable = fitUiState.healthConnectAvailable
 
     // Khởi tạo trạng thái
     LaunchedEffect(Unit) {
@@ -2909,7 +3045,7 @@ private fun SyncDataType(
             if (enabled) {
                 Icon(
                     Icons.Default.Done,
-                    contentDescription = null,
+                    contentDescription = "Đã bật",
                     tint = Color.White,
                     modifier = Modifier.size(14.dp)
                 )
@@ -2919,12 +3055,13 @@ private fun SyncDataType(
 }
 
 // Re-export AddMemberBottomSheet from original code
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AddMemberBottomSheet(
     onDismiss: () -> Unit,
     onSave: (name: String, height: Double, age: Int, gender: String, goal: String, avatar: String?,
-             neckCm: Double?, waistCm: Double?, hipCm: Double?) -> Unit
+             neckCm: Double?, waistCm: Double?, hipCm: Double?,
+             allergies: String?, medicalConditions: String?, dietaryPreferences: String?) -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -2940,6 +3077,9 @@ private fun AddMemberBottomSheet(
     var neckCm by remember { mutableStateOf("") }
     var waistCm by remember { mutableStateOf("") }
     var hipCm by remember { mutableStateOf("") }
+    var allergies by remember { mutableStateOf("") }
+    var medicalConditions by remember { mutableStateOf("") }
+    var dietaryPreferences by remember { mutableStateOf("") }
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let { avatarPath = saveAvatarToStorage(context, it) }
@@ -3066,14 +3206,45 @@ private fun AddMemberBottomSheet(
                     colors = sheetFieldColors(), modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(8.dp))
+            Text("Hồ sơ sức khỏe", color = Color(0xFF0288D1), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = allergies, onValueChange = { allergies = it },
+                label = { Text("Dị ứng thực phẩm (ví dụ: Tôm, Hải sản)") }, singleLine = true,
+                colors = sheetFieldColors(), modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
+            val commonAllergies = listOf("Tôm", "Hải sản", "Cua", "Cá", "Sữa", "Trứng", "Đậu phộng", "Nấm")
+            OptInChipRow(
+                options = commonAllergies,
+                selectedText = allergies,
+                onUpdate = { allergies = it }
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = medicalConditions, onValueChange = { medicalConditions = it },
+                label = { Text("Tình trạng sức khỏe / Bệnh lý") }, singleLine = true,
+                colors = sheetFieldColors(), modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = dietaryPreferences, onValueChange = { dietaryPreferences = it },
+                label = { Text("Chế độ / Sở thích ăn uống") }, singleLine = true,
+                colors = sheetFieldColors(), modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(8.dp))
             if (error.isNotEmpty()) { Text(error, color = Color(0xFFF44336), fontSize = 13.sp); Spacer(Modifier.height(8.dp)) }
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = {
                     val h = height.toDoubleOrNull(); val a = age.toIntOrNull()
                     if (name.isBlank() || h == null || a == null) { error = "Vui lòng nhập đầy đủ thông tin"; return@Button }
-                    onSave(name.trim(), h, a, if (isMale) "NAM" else "NU", goal.trim().ifEmpty { "Cải thiện sức khỏe" },
-                        avatarPath, neckCm.toDoubleOrNull(), waistCm.toDoubleOrNull(), hipCm.toDoubleOrNull())
+                    onSave(
+                        name.trim(), h, a, if (isMale) "NAM" else "NU", goal.trim().ifEmpty { "Cải thiện sức khỏe" },
+                        avatarPath, neckCm.toDoubleOrNull(), waistCm.toDoubleOrNull(), hipCm.toDoubleOrNull(),
+                        allergies.trim().ifEmpty { null }, medicalConditions.trim().ifEmpty { null }, dietaryPreferences.trim().ifEmpty { null }
+                    )
                 },
                 enabled = name.isNotBlank() && height.toDoubleOrNull() != null && age.toIntOrNull() != null,
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0288D1), contentColor = Color.White),
@@ -3092,3 +3263,47 @@ private fun sheetFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedLabelColor = Color(0xFF0288D1), unfocusedLabelColor = Color.Gray,
     cursorColor = Color(0xFF0288D1)
 )
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OptInChipRow(
+    options: List<String>,
+    selectedText: String,
+    onUpdate: (String) -> Unit
+) {
+    val currentSelected = remember(selectedText) {
+        selectedText.split(",", ";")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+    }
+
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        options.forEach { item ->
+            val isSelected = currentSelected.any { it.equals(item, ignoreCase = true) }
+            FilterChip(
+                selected = isSelected,
+                onClick = {
+                    val newList = currentSelected.toMutableList()
+                    if (isSelected) {
+                        newList.removeAll { it.equals(item, ignoreCase = true) }
+                    } else {
+                        newList.add(item)
+                    }
+                    onUpdate(newList.joinToString(", "))
+                },
+                label = { Text(item, fontSize = 11.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = Color(0xFFE53935),
+                    selectedLabelColor = Color.White,
+                    containerColor = Color(0xFFF0F0F0),
+                    labelColor = Color(0xFF424242)
+                )
+            )
+        }
+    }
+}
+

@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +51,7 @@ import com.example.fitlocket.data.model.MediaPost
 import com.example.fitlocket.ui.viewmodel.LocketViewModel
 import com.example.fitlocket.ui.viewmodel.TimelineEntry
 import com.example.fitlocket.ui.viewmodel.FitViewModel
-import androidx.compose.runtime.livedata.observeAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
 import java.text.SimpleDateFormat
 import java.time.Instant
@@ -68,8 +69,9 @@ import androidx.lifecycle.Lifecycle
 @Composable
 fun LocketDiaryScreen(viewModel: LocketViewModel = viewModel()) {
     val fitViewModel: FitViewModel = viewModel()
-    val showAppTour by fitViewModel.showAppTour.observeAsState(false)
-    val tourStep by fitViewModel.tourStep.observeAsState(1)
+    val fitUiState by fitViewModel.uiState.collectAsStateWithLifecycle()
+    val showAppTour = fitUiState.showAppTour
+    val tourStep = fitUiState.tourStep
 
     val uiState by viewModel.uiState.collectAsState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -217,22 +219,58 @@ fun LocketDiaryScreen(viewModel: LocketViewModel = viewModel()) {
                 ) {
                     if (uiState.timelineEntries.isEmpty()) {
                         Box(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 100.dp),
+                            modifier = Modifier.fillMaxWidth().fillMaxHeight().padding(bottom = 100.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                // Illustration icon
+                                Box(
+                                    modifier = Modifier
+                                        .size(120.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFE3F2FD)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("📸", fontSize = 48.sp)
+                                }
+                                Spacer(modifier = Modifier.height(20.dp))
                                 Text(
-                                    text = "Chưa có khoảnh khắc nào được lưu",
-                                    color = Color(0xFF0288D1).copy(alpha = 0.5f),
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Medium
+                                    text = "Chưa có khoảnh khắc nào",
+                                    color = Color(0xFF01579B),
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.ExtraBold
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Hãy chụp bức ảnh đầu tiên ngay hôm nay!",
-                                    color = Color(0xFF0288D1).copy(alpha = 0.4f),
-                                    fontSize = 13.sp
+                                    text = "Chụp bức ảnh đầu tiên và lưu lại\nnhững kỷ niệm đáng nhớ của bạn!",
+                                    color = Color(0xFF0277BD).copy(alpha = 0.5f),
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                    textAlign = TextAlign.Center
                                 )
+                                Spacer(modifier = Modifier.height(24.dp))
+                                Button(
+                                    onClick = { showCameraSheet = true },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF0288D1)
+                                    ),
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .padding(horizontal = 24.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CameraAlt,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "Bắt đầu chụp ảnh",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -240,7 +278,7 @@ fun LocketDiaryScreen(viewModel: LocketViewModel = viewModel()) {
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 120.dp, start = 24.dp, end = 24.dp, top = 32.dp)
                         ) {
-                            items(uiState.timelineEntries, key = { it.id }) { entry ->
+                            itemsIndexed(uiState.timelineEntries, key = { index, entry -> "${entry.id}_$index" }) { index, entry ->
                                 TimelineEntryItem(
                                     entry = entry,
                                     onEditCaption = { post -> editingPost = post },
@@ -300,7 +338,7 @@ fun LocketDiaryScreen(viewModel: LocketViewModel = viewModel()) {
 
         // ─── GAME-STYLE TOUR OVERLAY FOR STEP 2 ───
         GameTourOverlay(
-            visible = showAppTour && tourStep == 2,
+            visible = showAppTour && tourStep == 2 && !showCameraSheet,
             stepData = TourStepData(
                 stepNumber = 2,
                 totalSteps = 5,
@@ -505,6 +543,7 @@ private fun PhotoViewerOverlay(
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
                     .fillMaxWidth(),
                 color = Color.Black.copy(alpha = 0.6f)
             ) {
@@ -707,7 +746,7 @@ fun CameraViewContent(viewModel: LocketViewModel, onDone: () -> Unit) {
                             }
                         )
                     },
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp).size(75.dp).background(Color.White, CircleShape)
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp).size(75.dp).background(Color.White, CircleShape)
                 ) {
                     Icon(Icons.Default.CameraAlt, null, tint = Color.Black, modifier = Modifier.size(32.dp))
                 }
@@ -723,7 +762,8 @@ fun CameraViewContent(viewModel: LocketViewModel, onDone: () -> Unit) {
                     },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(bottom = 44.dp, end = 24.dp)
+                        .navigationBarsPadding()
+                        .padding(bottom = 24.dp, end = 24.dp)
                         .size(50.dp)
                         .background(Color.Black.copy(alpha = 0.5f), CircleShape)
                 ) {

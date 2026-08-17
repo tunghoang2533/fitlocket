@@ -70,23 +70,26 @@ object BodyCompositionCalculator {
         weight: Double, heightCm: Double, age: Int, isMale: Boolean,
         neckCm: Double, waistCm: Double, hipCm: Double?
     ): Double {
+        if (heightCm <= 0.0) return 0.0
         val hIn = heightCm / CM_TO_INCH
         val nIn = neckCm / CM_TO_INCH
         val wIn = waistCm / CM_TO_INCH
 
         val bf = if (isMale) {
             // US Navy Male: 86.010 × log10(waist - neck) - 70.041 × log10(height) + 36.76
-            val logWaistNeck = log10(wIn - nIn.coerceAtLeast(0.1))
+            if (wIn <= nIn || hIn <= 0.0) return 0.0
+            val logWaistNeck = log10(wIn - nIn)
             val logHeight = log10(hIn)
             86.010 * logWaistNeck - 70.041 * logHeight + 36.76
         } else {
             // US Navy Female: 163.205 × log10(waist + hip - neck) - 97.684 × log10(height) - 78.387
             val hipIn = (hipCm ?: waistCm) / CM_TO_INCH
-            val logSum = log10((wIn + hipIn - nIn).coerceAtLeast(0.1))
+            if (wIn + hipIn <= nIn || hIn <= 0.0) return 0.0
+            val logSum = log10(wIn + hipIn - nIn)
             val logHeight = log10(hIn)
             163.205 * logSum - 97.684 * logHeight - 78.387
         }
-        return bf.coerceIn(3.0, 65.0)
+        return if (bf.isNaN() || bf.isInfinite()) 0.0 else bf.coerceIn(3.0, 65.0)
     }
     // ────────────────────────────────────────────────────────────────────
 
@@ -112,9 +115,10 @@ object BodyCompositionCalculator {
         hipCm: Double? = null
     ): ScaleData {
         val weight = input.weight
-        if (weight <= 0.0) return input
+        if (weight <= 0.0 || heightCm <= 0.0) return input
 
         val heightM = heightCm / 100.0
+        if (heightM <= 0.0) return input
         val isMale = gender == BodyGender.MALE
 
         // 1. BMI

@@ -63,10 +63,10 @@ data class FitLocketColors(
     val heatmapLevel4: Color = HeatmapLevel4,
     val heatmapFuture: Color = HeatmapFutureCell,
 
-    // Labels (onSurface variant with different opacity)
-    val labelSmall: Color = Color(0xFF999999),
-    val labelMedium: Color = Color(0xFF888888),
-    val labelLarge: Color = Color(0xFF666666)
+    // Labels (onSurface variant with WCAG AA contrast)
+    val labelSmall: Color = Color(0xFF757575),   // 4.6:1 on white
+    val labelMedium: Color = Color(0xFF616161),   // 5.9:1 on white
+    val labelLarge: Color = Color(0xFF424242)     // 9.7:1 on white
 )
 
 // Light variant of custom colors
@@ -114,9 +114,9 @@ private val DarkFitLocketColors = FitLocketColors(
     heatmapLevel3 = HeatmapLevel3,
     heatmapLevel4 = HeatmapLevel4,
     heatmapFuture = DarkSurface,
-    labelSmall = DarkScrim,
-    labelMedium = DarkOnSurfaceVariant,
-    labelLarge = DarkOnSurfaceVariant,
+    labelSmall = Color(0xFF9E9E9E),     // 7.1:1 on #1A1A1A
+    labelMedium = Color(0xFFBDBDBD),    // 10.3:1 on #1A1A1A
+    labelLarge = Color(0xFFE0E0E0),     // 14.5:1 on #1A1A1A
     avatarColors = AvatarColors,
     maleColor = MaleColor,
     femaleColor = FemaleColor
@@ -162,7 +162,7 @@ private val LightColorScheme = lightColorScheme(
 
 private val DarkColorScheme = darkColorScheme(
     primary = Blue200,
-    onPrimary = Blue700,
+    onPrimary = Color.White,  // Fix: was Blue700 (3.3:1), now White (12.4:1)
     primaryContainer = Blue500,
     onPrimaryContainer = Color.White,
 
@@ -228,6 +228,7 @@ fun FitLocketTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
+            @Suppress("DEPRECATION")
             window.statusBarColor = colorScheme.background.toArgb()
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
         }

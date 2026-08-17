@@ -1,9 +1,174 @@
 <resources>
     <string name="app_name">FitLocket</string>
+
+    <!-- Widget -->
     <string name="widget_description">Xem nhanh bước chân, nước uống và cân nặng</string>
     <string name="widget_description_small">Xem nhanh bước chân và cân nặng - kích thước nhỏ</string>
     <string name="widget_description_large">Xem đầy đủ bước chân, nước, cân nặng và calo</string>
     <string name="widget_description_green">Chủ đề xanh lá - bước chân, nước uống và cân nặng</string>
     <string name="widget_description_purple">Chủ đề tím - bước chân, nước uống và cân nặng</string>
     <string name="widget_description_orange">Chủ đề cam - bước chân, nước uống và cân nặng</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Trang chủ</string>
+    <string name="nav_diary">Nhật ký</string>
+    <string name="nav_ai_chef">Đầu bếp AI</string>
+    <string name="nav_workout">Tập luyện</string>
+    <string name="nav_profile">Hồ sơ</string>
+
+    <!-- Common -->
+    <string name="loading">Đang tải…</string>
+    <string name="retry">Thử lại</string>
+    <string name="cancel">Huỷ</string>
+    <string name="save">Lưu</string>
+    <string name="delete">Xoá</string>
+    <string name="edit">Sửa</string>
+    <string name="confirm">Xác nhận</string>
+    <string name="back">Quay lại</string>
+    <string name="next">Tiếp theo</string>
+    <string name="skip">Bỏ qua</string>
+    <string name="done">Xong</string>
+    <string name="close">Đóng</string>
+    <string name="refresh">Làm mới</string>
+    <string name="search">Tìm kiếm</string>
+    <string name="add">Thêm</string>
+    <string name="yes">Có</string>
+    <string name="no">Không</string>
+
+    <!-- Empty States -->
+    <string name="empty_no_data">Không có dữ liệu</string>
+    <string name="empty_no_weight">Chưa có lần cân nào</string>
+    <string name="empty_no_weight_subtitle">Bắt đầu cân để theo dõi sức khoẻ!</string>
+    <string name="empty_no_meals">Chưa có bữa ăn nào hôm nay</string>
+    <string name="empty_no_meals_subtitle">Thêm calo hoặc chọn món yêu thích!</string>
+    <string name="empty_no_photos">Chưa có khoảnh khắc nào</string>
+    <string name="empty_no_photos_subtitle">Chụp bức ảnh đầu tiên cho nhật ký của bạn!</string>
+    <string name="empty_no_water">Chưa có dữ liệu nước uống</string>
+    <string name="empty_no_workout">Chưa có buổi tập nào</string>
+    <string name="empty_no_history">Chưa có lịch sử</string>
+    <string name="empty_action_add">Thêm ngay</string>
+    <string name="empty_action_photo">Bắt đầu chụp ảnh</string>
+    <string name="empty_action_scale">Bắt đầu cân</string>
+
+    <!-- Errors -->
+    <string name="error_generic">Đã xảy ra lỗi</string>
+    <string name="error_network">Lỗi kết nối mạng</string>
+    <string name="error_save">Lỗi lưu dữ liệu</string>
+    <string name="error_delete">Lỗi xoá dữ liệu</string>
+    <string name="error_load">Lỗi tải dữ liệu</string>
+    <string name="error_invalid_account">Tài khoản không hợp lệ</string>
+    <string name="error_user_not_found">Thành viên không tồn tại trong hệ thống</string>
+    <string name="error_ble_no_account">Vui lòng chọn tài khoản trước khi cân</string>
+    <string name="error_health_connect_permissions">Chưa cấp đầy đủ quyền cho Health Connect</string>
+
+    <!-- Success -->
+    <string name="success_saved">Đã lưu thành công</string>
+    <string name="success_deleted">Đã xoá thành công</string>
+    <string name="success_health_connect">Đã kết nối Health Connect thành công!</string>
+    <string name="success_weight_saved">Đã lưu chỉ số vào tài khoản của %1$s (%2$.1f kg)</string>
+
+    <!-- Weight -->
+    <string name="weight_title">Cân nặng</string>
+    <string name="weight_history">Lịch sử cân</string>
+    <string name="weight_goal">Mục tiêu cân nặng</string>
+    <string name="weight_confirm_outlier">Kết quả cân bất thường</string>
+    <string name="weight_confirm_message">Cân nặng của bạn chênh lệch %1$.1f kg so với lần trước. Bạn có chắc chắn muốn lưu?</string>
+    <string name="weight_rejected">Đã huỷ lưu kết quả cân</string>
+    <string name="weight_delete_confirm">Xoá lần cân: %1$.1f kg?</string>
+
+    <!-- Steps -->
+    <string name="steps_title">Bước chân</string>
+    <string name="steps_today">Bước hôm nay</string>
+    <string name="steps_goal">Mục tiêu bước chân</string>
+    <string name="steps_calories">%1$d Cal</string>
+    <string name="steps_distance">%1$.2f km</string>
+    <string name="steps_no_data">Chưa có dữ liệu vận động</string>
+    <string name="steps_connect_hc">Kết nối Health Connect để theo dõi bước chân</string>
+
+    <!-- Water -->
+    <string name="water_title">Nước uống</string>
+    <string name="water_today">Nước hôm nay</string>
+    <string name="water_goal">Mục tiêu nước uống</string>
+    <string name="water_add">Thêm nước</string>
+
+    <!-- Calorie -->
+    <string name="calorie_title">Calo</string>
+    <string name="calorie_today">Calo hôm nay</string>
+    <string name="calorie_goal">Mục tiêu calo</string>
+    <string name="calorie_add">Thêm calo</string>
+    <string name="calorie_remaining">Còn lại</string>
+    <string name="calorie_burned">Đã đốt</string>
+
+    <!-- Workout -->
+    <string name="workout_title">Tập luyện</string>
+    <string name="workout_start">Bắt đầu tập</string>
+    <string name="workout_pause">Tạm dừng</string>
+    <string name="workout_resume">Tiếp tục</string>
+    <string name="workout_skip">Bỏ qua</string>
+    <string name="workout_complete">Hoàn thành</string>
+    <string name="workout_rest">Nghỉ ngơi</string>
+    <string name="workout_set_completed">Đã hoàn thành set</string>
+
+    <!-- Fasting -->
+    <string name="fasting_title">Nhịn ăn</string>
+    <string name="fasting_start">Bắt đầu nhịn ăn</string>
+    <string name="fasting_stop">Kết thúc nhịn ăn</string>
+    <string name="fasting_16_8">16:8</string>
+    <string name="fasting_18_6">18:6</string>
+    <string name="fasting_20_4">20:4</string>
+    <string name="fasting_omad">OMAD</string>
+
+    <!-- Profile -->
+    <string name="profile_title">Hồ sơ</string>
+    <string name="profile_edit">Sửa hồ sơ</string>
+    <string name="profile_family">Gia đình</string>
+    <string name="profile_add_member">Thêm thành viên</string>
+    <string name="profile_delete_account">Xoá tài khoản</string>
+    <string name="profile_delete_confirm">Bạn có chắc chắn muốn xoá tài khoản này?</string>
+    <string name="profile_sign_out">Đăng xuất</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Cài đặt</string>
+    <string name="settings_theme">Giao diện</string>
+    <string name="settings_theme_system">Theo hệ thống</string>
+    <string name="settings_theme_light">Sáng</string>
+    <string name="settings_theme_dark">Tối</string>
+    <string name="settings_reminders">Nhắc nhở</string>
+    <string name="settings_health_connect">Health Connect</string>
+
+    <!-- Goals -->
+    <string name="goals_title">Mục tiêu</string>
+    <string name="goals_step">Mục tiêu bước chân</string>
+    <string name="goals_water">Mục tiêu nước uống</string>
+    <string name="goals_calorie">Mục tiêu calo</string>
+    <string name="goals_weight">Mục tiêu cân nặng</string>
+
+    <!-- Notifications -->
+    <string name="notif_goal_achieved">Đã đạt mục tiêu!</string>
+    <string name="notif_steps_achieved">Bạn đã đi %1$s bước hôm nay — tuyệt vời!</string>
+    <string name="notif_water_achieved">Bạn đã uống %1$s nước hôm nay — giữ cơ thể đủ nước nhé!</string>
+    <string name="notif_weight_achieved">Chúc mừng! Bạn đã đạt mục tiêu cân nặng!</string>
+
+    <!-- App Tour -->
+    <string name="tour_skip">Bỏ qua hướng dẫn</string>
+    <string name="tour_next">Tiếp theo</string>
+    <string name="tour_back">Quay lại</string>
+    <string name="tour_finish">Bắt đầu sử dụng</string>
+
+    <!-- AI Chat -->
+    <string name="ai_title">Đầu bếp AI</string>
+    <string name="ai_placeholder">Nhập tin nhắn…</string>
+    <string name="ai_send">Gửi</string>
+    <string name="ai_suggestion_meal">Gợi ý bữa ăn</string>
+    <string name="ai_suggestion_workout">Gợi ý bài tập</string>
+    <string name="ai_suggestion_analysis">Phân tích sức khoẻ</string>
+
+    <!-- Report -->
+    <string name="report_title">Báo cáo tháng</string>
+    <string name="report_export">Xuất báo cáo</string>
+    <string name="report_share">Chia sẻ</string>
+    <string name="report_generating">Đang tạo báo cáo…</string>
+
+    <!-- Exit -->
+    <string name="exit_back_press">Chạm lại để thoát</string>
 </resources>

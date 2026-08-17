@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.fitlocket.data.dao.FitDao
 import com.example.fitlocket.data.model.*
 
-@Database(entities = [User::class, WeightMetric::class, MediaPost::class, ChatSession::class, WorkoutSession::class, WaterEntry::class, WeightGoal::class, FastingSession::class, CalorieEntry::class, MealPreset::class, CustomWorkoutDay::class], version = 13, exportSchema = false)
+@Database(entities = [User::class, WeightMetric::class, MediaPost::class, ChatSession::class, WorkoutSession::class, WaterEntry::class, WeightGoal::class, FastingSession::class, CalorieEntry::class, MealPreset::class, CustomWorkoutDay::class], version = 14, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun fitDao(): FitDao
 
@@ -212,6 +212,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // Migration 13->14: Thêm allergies, medicalConditions, dietaryPreferences vào user_table
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE user_table ADD COLUMN allergies TEXT")
+                db.execSQL("ALTER TABLE user_table ADD COLUMN medicalConditions TEXT")
+                db.execSQL("ALTER TABLE user_table ADD COLUMN dietaryPreferences TEXT")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -219,7 +228,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "fit_locket_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                     .build()
                 INSTANCE = instance
                 instance

@@ -15,7 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.livedata.observeAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,21 +49,28 @@ fun WaterOnlyScreen(
     waterViewModel: WaterViewModel = viewModel(),
     currentUserId: Int? = null
 ) {
-    val currentUser by viewModel.currentUser.observeAsState()
+    val fitUiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val currentUser = fitUiState.currentUser
     val waterState by waterViewModel.uiState.collectAsState()
 
     LaunchedEffect(currentUser?.id) {
         currentUser?.id?.let { uid -> waterViewModel.loadTodayData(uid) }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
         WaterTrackerContent(
             uiState = waterState,
             onAddWater = { amount ->
                 currentUser?.id?.let { uid -> waterViewModel.addWater(amount, uid) }
             },
             onDeleteEntry = { entry -> waterViewModel.deleteEntry(entry) },
-            onSetGoal = { goal, _ -> waterViewModel.setDailyGoal(goal, currentUserId ?: currentUser?.id ?: 0) }
+            onSetGoal = { goal -> waterViewModel.setDailyGoal(goal, currentUserId ?: currentUser?.id ?: 0) }
         )
     }
 }
@@ -78,12 +85,13 @@ fun ActivityOnlyScreen(
     viewModel: FitViewModel = viewModel(),
     waterViewModel: WaterViewModel = viewModel()
 ) {
-    val currentUser by viewModel.currentUser.observeAsState()
+    val fitUiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val currentUser = fitUiState.currentUser
 
-    val todaySteps by viewModel.todaySteps.observeAsState(0L)
-    val weeklySteps by viewModel.weeklySteps.observeAsState(emptyMap())
-    val stepsCalories by viewModel.stepsCalories.observeAsState(0)
-    val stepsDistance by viewModel.stepsDistance.observeAsState(0.0)
+    val todaySteps = fitUiState.todaySteps
+    val weeklySteps = fitUiState.weeklySteps
+    val stepsCalories = fitUiState.stepsCalories
+    val stepsDistance = fitUiState.stepsDistance
 
     LaunchedEffect(currentUser?.id) {
         currentUser?.id?.let { viewModel.loadStepsData() }
@@ -97,7 +105,13 @@ fun ActivityOnlyScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
         ActivityTrackerContent(
             todaySteps = todaySteps,
             weeklySteps = weeklySteps,
@@ -121,13 +135,14 @@ fun WaterActivityScreen(
     waterViewModel: WaterViewModel = viewModel(),
     initialTab: Int = 0
 ) {
-    val currentUser by viewModel.currentUser.observeAsState()
+    val fitUiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val currentUser = fitUiState.currentUser
     val waterState by waterViewModel.uiState.collectAsState()
 
-    val todaySteps by viewModel.todaySteps.observeAsState(0L)
-    val weeklySteps by viewModel.weeklySteps.observeAsState(emptyMap())
-    val stepsCalories by viewModel.stepsCalories.observeAsState(0)
-    val stepsDistance by viewModel.stepsDistance.observeAsState(0.0)
+    val todaySteps = fitUiState.todaySteps
+    val weeklySteps = fitUiState.weeklySteps
+    val stepsCalories = fitUiState.stepsCalories
+    val stepsDistance = fitUiState.stepsDistance
 
     var selectedTabIndex by remember { mutableIntStateOf(initialTab) }
 
@@ -147,7 +162,13 @@ fun WaterActivityScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
@@ -201,7 +222,7 @@ fun WaterActivityScreen(
                                 }
                             },
                             onDeleteEntry = { entry -> waterViewModel.deleteEntry(entry) },
-                            onSetGoal = { goal, _ -> waterViewModel.setDailyGoal(goal, currentUser?.id ?: 0) }
+                            onSetGoal = { goal -> waterViewModel.setDailyGoal(goal, currentUser?.id ?: 0) }
                         )
                     }
                 }
@@ -274,7 +295,7 @@ fun ActivityTrackerContent(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 val goalSteps = dailyStepGoal.coerceAtLeast(1).toFloat()
-                val progress = (todaySteps.toFloat() / goalSteps).coerceIn(0f, 1f)
+                val progress = (todaySteps.toFloat() / goalSteps).let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0f, 1f) }
 
                 Box(
                     modifier = Modifier.size(170.dp),
@@ -316,7 +337,7 @@ fun ActivityTrackerContent(
                 Spacer(Modifier.height(16.dp))
 
                 // Dynamic goal progress indicator
-                val progressPercent = ((todaySteps.toFloat() / dailyStepGoal.coerceAtLeast(1)) * 100).toInt().coerceIn(0, 100)
+                val progressPercent = ((todaySteps.toFloat() / dailyStepGoal.coerceAtLeast(1)) * 100).let { if (it.isNaN() || it.isInfinite()) 0 else it.toInt().coerceIn(0, 100) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -504,7 +525,7 @@ fun ActivityTrackerContent(
                     val dayOrder = weeklySteps.keys.sorted()
                     dayOrder.forEach { date ->
                         val steps = weeklySteps[date] ?: 0L
-                        val fraction = (steps.toFloat() / maxSteps).coerceIn(0.05f, 1f)
+                        val fraction = (steps.toFloat() / maxSteps).let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0.05f, 1f) }
                         val isToday = date == java.time.LocalDate.now()
                         val dayLabel = when (date.dayOfWeek) {
                             java.time.DayOfWeek.MONDAY -> "T2"

@@ -4,9 +4,11 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.fitlocket.ble.ScaleData
 import com.example.fitlocket.data.api.AiAnalysisManager
 import com.example.fitlocket.data.database.AppDatabase
 import com.example.fitlocket.data.model.*
+import com.example.fitlocket.data.repository.FirestoreRepository
 import com.example.fitlocket.data.repository.FitRepository
 import com.example.fitlocket.util.WorkoutSoundManager
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,7 +51,11 @@ data class ParsedExercise(
     val weightKg: Double? = null,      // Cân nặng (kg) — progressive overload
     val emoji: String = "💪",
     val muscleGroupEmoji: String = "💪",
-    val exerciseId: String? = null     // ID từ ExerciseLibrary
+    val exerciseId: String? = null,     // ID từ ExerciseLibrary
+    val lottieResId: Int? = null,
+    val lottieUrl: String? = null,
+    val videoUrl: String? = null,
+    val imageUrl: String? = null
 )
 
 /** Dữ liệu điều khiển Workout Player. */
@@ -58,6 +65,7 @@ data class WorkoutPlayerData(
     val currentExerciseIndex: Int = 0,
     val currentSet: Int = 1,
     val playerState: WorkoutPlayerState = WorkoutPlayerState.IDLE,
+    val pausedFromState: WorkoutPlayerState? = null,
     val timerSeconds: Int = 0,            // Đếm ngược (exercise hoặc rest)
     val totalElapsedSeconds: Int = 0,     // Tổng thời gian tập
     val xpEarned: Int = 0,
@@ -190,7 +198,10 @@ data class WorkoutUiState(
     val showAssessmentWizard: Boolean = false,
     val isSubmittingAssessment: Boolean = false,
     val assessmentAiResponse: String? = null,
-    val showAssessmentResultDialog: Boolean = false
+    val showAssessmentResultDialog: Boolean = false,
+    val showSampleRoadmapDialog: Boolean = false,
+    val lastAssessmentEquipment: String = "",
+    val lastAssessmentPhysicalCapacity: String = ""
 )
 
 // ========================================================================
@@ -198,7 +209,8 @@ data class WorkoutUiState(
 // ========================================================================
 
 class WorkoutViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository: FitRepository
+    private lateinit var repository: FitRepository
+    private val firestoreRepo = FirestoreRepository()
     private val aiManager = AiAnalysisManager()
     private val prefs = application.getSharedPreferences("workout_prefs", Context.MODE_PRIVATE)
 
@@ -206,6 +218,7 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
     val state: StateFlow<WorkoutUiState> = _state.asStateFlow()
 
     private var timerJob: Job? = null
+    private var phaseTimerJob: Job? = null
     private var soundInitialized = false
 
     init {
@@ -224,7 +237,12 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.allUsers.collect { users ->
                 if (users.isNotEmpty()) {
-                    _state.value = _state.value.copy(adminUser = users.first())
+                    val activeUser = users.first()
+                    val hasCompleted = prefs.getBoolean("has_completed_workout_assessment_${activeUser.id}", false)
+                    _state.value = _state.value.copy(
+                        adminUser = activeUser,
+                        hasCompletedAssessment = hasCompleted
+                    )
                 }
             }
         }
@@ -252,6 +270,12 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 val list = withContext(Dispatchers.Default) {
                     val resultList = mutableListOf<PredefinedDayWorkout>()
                     val customMap = customDays.associateBy { it.dayIndex }
+                    val userId = _state.value.adminUser?.id ?: 0
+                    val hasCompleted = if (userId > 0) {
+                        prefs.getBoolean("has_completed_workout_assessment_${userId}", false)
+                    } else {
+                        prefs.getBoolean("has_completed_workout_assessment", false)
+                    }
 
                     for (i in 0..6) {
                         val dayDefault = defaultWeeklyWorkouts[i]
@@ -272,10 +296,32 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                                     )
                                 )
                             } else {
-                                resultList.add(dayDefault)
+                                if (hasCompleted) {
+                                    resultList.add(
+                                        dayDefault.copy(
+                                            title = "Ngày nghỉ",
+                                            description = "Nghỉ ngơi phục hồi",
+                                            isRestDay = true,
+                                            exercises = emptyList()
+                                        )
+                                    )
+                                } else {
+                                    resultList.add(dayDefault)
+                                }
                             }
                         } else {
-                            resultList.add(dayDefault)
+                            if (hasCompleted) {
+                                resultList.add(
+                                    dayDefault.copy(
+                                        title = "Ngày nghỉ",
+                                        description = "Nghỉ ngơi phục hồi",
+                                        isRestDay = true,
+                                        exercises = emptyList()
+                                    )
+                                )
+                            } else {
+                                resultList.add(dayDefault)
+                            }
                         }
                     }
                     resultList
@@ -302,6 +348,14 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
 
     // ─── Đánh giá thể chất ban đầu ───
 
+    fun showSampleRoadmap() {
+        _state.value = _state.value.copy(showSampleRoadmapDialog = true)
+    }
+
+    fun dismissSampleRoadmap() {
+        _state.value = _state.value.copy(showSampleRoadmapDialog = false)
+    }
+
     fun startAssessment() {
         _state.value = _state.value.copy(showAssessmentWizard = true)
     }
@@ -319,7 +373,12 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun finishAssessment() {
-        prefs.edit().putBoolean("has_completed_workout_assessment", true).apply()
+        val userId = _state.value.adminUser?.id ?: 0
+        if (userId > 0) {
+            prefs.edit().putBoolean("has_completed_workout_assessment_${userId}", true).apply()
+        } else {
+            prefs.edit().putBoolean("has_completed_workout_assessment", true).apply()
+        }
         _state.value = _state.value.copy(
             hasCompletedAssessment = true,
             showAssessmentResultDialog = false,
@@ -328,6 +387,12 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun retakeAssessment() {
+        val userId = _state.value.adminUser?.id ?: 0
+        if (userId > 0) {
+            prefs.edit().putBoolean("has_completed_workout_assessment_${userId}", false).apply()
+        } else {
+            prefs.edit().putBoolean("has_completed_workout_assessment", false).apply()
+        }
         _state.value = _state.value.copy(
             showAssessmentWizard = true,
             hasCompletedAssessment = false
@@ -337,22 +402,61 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
     fun submitAssessment(
         goal: String,
         level: String,
+        physicalCapacity: String,
         conditions: List<String>,
+        frequency: String,
+        duration: String,
         equipment: String
     ) {
         _state.value = _state.value.copy(
             isSubmittingAssessment = true,
             showAssessmentWizard = false,
             showAssessmentResultDialog = true,
-            assessmentAiResponse = null
+            assessmentAiResponse = null,
+            lastAssessmentEquipment = equipment,
+            lastAssessmentPhysicalCapacity = physicalCapacity
         )
 
         viewModelScope.launch {
             val user = _state.value.adminUser
+            val userId = user?.id ?: 0
             val userWeightText = user?.lastWeight?.let { "$it kg" } ?: "Chưa rõ"
             val userHeightText = user?.height?.let { "$it cm" } ?: "Chưa rõ"
             val userAgeText = user?.actualAge?.let { "$it tuổi" } ?: "Chưa rõ"
             val userGenderText = user?.gender ?: "Chưa rõ"
+
+            val weightMetrics = if (userId > 0) {
+                try {
+                    repository.getWeightMetricsByUserId(userId).firstOrNull() ?: emptyList()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            } else emptyList()
+
+            val scaleData = weightMetrics.firstOrNull()?.let {
+                ScaleData(
+                    weight = it.weight,
+                    bmi = it.bmi,
+                    fatPercentage = it.fatPercentage,
+                    musclePercentage = it.musclePercentage,
+                    bmr = it.bmr,
+                    fatMass = it.fatMass,
+                    skeletalMusclePercentage = it.skeletalMusclePercentage,
+                    skeletalMuscleMass = it.skeletalMuscleMass,
+                    muscleMass = it.muscleMass,
+                    waterPercentage = it.waterPercentage,
+                    waterMass = it.waterMass,
+                    visceralFat = it.visceralFat,
+                    boneMass = it.boneMass,
+                    proteinPercentage = it.proteinPercentage,
+                    obesityPercentage = it.obesityPercentage,
+                    metabolicAge = it.metabolicAge,
+                    lbm = it.lbm
+                )
+            }
+
+            val completedSessions = user?.workoutCount ?: 0
+            val fitnessLevel = AiAnalysisManager.inferFitnessLevel(completedSessions)
 
             val systemPrompt = buildString {
                 appendLine("Bạn là một Chuyên gia dinh dưỡng và Huấn luyện viên cá nhân PT AI chuyên nghiệp.")
@@ -363,30 +467,60 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 appendLine("- Tuổi: $userAgeText")
                 appendLine("- Chiều cao: $userHeightText")
                 appendLine("- Cân nặng: $userWeightText")
+                appendLine("- Số buổi tập đã hoàn thành: $completedSessions buổi → Phân loại hệ thống: $fitnessLevel")
+                if (scaleData != null) {
+                    appendLine("- Thành phần cơ thể: BMI ${scaleData.bmi}, Mỡ ${scaleData.fatPercentage}%, Cơ ${scaleData.musclePercentage}%, BMR ${scaleData.bmr} kcal")
+                    appendLine("  ⚠️ LƯU Ý: BMI CAO KHÔNG đồng nghĩa sức khỏe kém. Hãy ưu tiên dựa vào 'Khả năng thể chất thực tế' do người dùng tự đánh giá bên dưới.")
+                }
                 appendLine()
                 appendLine("THÔNG TIN KHẢO SÁT THỂ CHẤT:")
                 appendLine("- Mục tiêu tập luyện: $goal")
-                appendLine("- Kinh nghiệm/Thể lực: $level")
+                appendLine("- Kinh nghiệm tập luyện: $level")
+                appendLine("- Khả năng thể chất thực tế (tự đánh giá): $physicalCapacity")
+                appendLine("  → ĐÂY LÀ CHỈ SỐ QUAN TRỌNG NHẤT để xác định cường độ bài tập. Ưu tiên chỉ số này hơn BMI hay cân nặng.")
                 if (conditions.isNotEmpty() && !conditions.contains("Bình thường, không chấn thương")) {
                     appendLine("- Tình trạng sức khỏe & hạn chế: ${conditions.joinToString(", ")}")
                 } else {
                     appendLine("- Sức khỏe bình thường, không có chấn thương.")
                 }
-                appendLine("- Dụng cụ tập luyện: $equipment")
+                appendLine("- Tần suất tập luyện mong muốn: $frequency")
+                appendLine("- Thời lượng tập luyện tối đa mỗi buổi: $duration")
+                appendLine("- Địa điểm & dụng cụ tập luyện: $equipment")
+                appendLine()
+                appendLine("NGUYÊN TẮC THIẾT KẾ BÀI TẬP THEO DỤNG CỤ:")
+                if (equipment.contains("Phòng Gym")) {
+                    appendLine("→ PHÒNG GYM: Bắt buộc ưu tiên các bài tập sử dụng máy tập (Leg Press, Lat Pulldown, Chest Press Machine, Cable Fly, Seated Row, Leg Curl, Leg Extension, Smith Machine Squat...) và tạ (Barbell, Dumbbell). TRÁNH đưa ra các bài tập tay không (bodyweight) như hít đất, squat tự nhiên trừ khi dùng cho khởi động/cooldown.")
+                } else if (equipment.contains("Tạ đòn") || equipment.contains("Tạ đơn") || equipment.contains("Máy tập")) {
+                    appendLine("→ HOME GYM có dụng cụ: Thiết kế bài tập phù hợp với các dụng cụ: $equipment. Kết hợp tạ/máy tập với bài tập tay không khi cần.")
+                } else {
+                    appendLine("→ TẬP TAY KHÔNG: Chỉ sử dụng bodyweight exercises. Không yêu cầu bất kỳ dụng cụ nào.")
+                }
+                appendLine()
+                appendLine("NGUYÊN TẮC CƯỜNG ĐỘ THEO THỂ LỰC THỰC TẾ:")
+                appendLine("- Thể lực yếu → sets 2-3, reps 8-12, nghỉ 90s, bài tập nhẹ và low-impact")
+                appendLine("- Thể lực trung bình → sets 3, reps 10-15, nghỉ 60s, cường độ vừa phải")
+                appendLine("- Thể lực tốt → sets 3-4, reps 12-15, nghỉ 45-60s, cường độ trung bình-cao")
+                appendLine("- Thể lực xuất sắc → sets 4-5, reps 15-20, nghỉ 30-45s, cường độ cao, có thể thêm siêu hiệp hoặc dropset")
+                appendLine("⚠️ Người có BMI cao nhưng THỂ LỰC TỐT/XUẤT SẮC → PHẢI thiết kế cường độ cao tương xứng, KHÔNG giảm nhẹ bài tập chỉ vì cân nặng.")
                 appendLine()
                 appendLine("NHIỆM VỤ CỦA BẠN:")
-                appendLine("1. Tạo lịch tập luyện tuần (7 ngày) phù hợp nhất với các thông số cơ thể (cân nặng, chiều cao, BMI) và các hạn chế chấn thương của họ.")
-                appendLine("   - Ví dụ: Nếu đau khớp gối, tuyệt đối tránh các bài tập bật nhảy như Burpees, Jump Squats và không gánh tạ quá nặng. Hãy ưu tiên các bài tập tác động thấp (low-impact) như Plank, Glute Bridges, Lying Leg Raises, Wall Sit (nếu chịu được) hoặc hít đất nhẹ.")
-                appendLine("   - Ví dụ: Nếu đau lưng, tránh các bài tập gập lưng sâu, gánh tạ đòn. Ưu tiên các bài bảo vệ cột sống như Bird Dog, Plank, Superman Hold.")
-                appendLine("2. Giải thích chi tiết bằng tiếng Việt, ngắn gọn về lịch tập bạn thiết kế, giải thích vì sao nó phù hợp với cân nặng của họ và tại sao bạn chọn các bài tập này tránh chấn thương cho họ.")
+                appendLine("1. Tạo lịch tập luyện tuần (7 ngày) phù hợp nhất với các thông số cơ thể, khả năng thể chất thực tế, hạn chế chấn thương, tần suất tập và thời lượng mong muốn.")
+                appendLine("   - Phân bổ số ngày tập khớp với tần suất mong muốn: Nếu là '2 - 3 buổi / tuần', chỉ thiết lập 2-3 ngày tập, còn lại là ngày nghỉ.")
+                appendLine("   - Thiết lập số lượng bài tập mỗi ngày vừa đủ cho thời lượng yêu cầu: 15-30 phút (khoảng 3-4 bài), 30-45 phút (khoảng 4-5 bài), 45-60 phút (khoảng 6-7 bài), trên 60 phút (khoảng 8-10 bài).")
+                appendLine("   - Chấn thương đau khớp gối: tuyệt đối tránh bài tập bật nhảy như Burpees, Jump Squats, chạy nhanh. Ưu tiên Plank, Glute Bridges, Lying Leg Raises, Wall Sit, Leg Curl máy.")
+                appendLine("   - Chấn thương đau lưng: tránh gập lưng sâu, deadlift nặng. Ưu tiên Bird Dog, Plank, Superman Hold, Cable Row nhẹ.")
+                appendLine("   - Vấn đề tim mạch / huyết áp: tránh bài tập cường độ cao đột ngột, không tập HIIT. Ưu tiên cardio nhẹ, các bài low-impact có nhịp tim kiểm soát.")
+                appendLine("   - Chấn thương vai / cổ tay: tránh Bench Press nặng, Overhead Press, hít đất. Ưu tiên Cable Row, Lat Pulldown, Leg Press, các bài chân và core.")
+                appendLine("2. Giải thích chi tiết bằng tiếng Việt về lịch tập được thiết kế, vì sao phù hợp với khả năng thể chất và sức khỏe của họ.")
                 appendLine("3. Đính kèm khối JSON chứa lịch tập tuần MỚI với định dạng sau ở cuối phản hồi:")
                 appendLine("{\"action\":\"suggest_weekly_workout\",\"days\":[{\"dayIndex\":0,\"exercises\":[{\"name\":\"Tên bài tập\",\"sets\":3,\"reps\":12,\"durationSeconds\":null,\"restSeconds\":60,\"notes\":\"Hướng dẫn\",\"emoji\":\"💪\",\"muscleGroupEmoji\":\"🏋️\"}]},{\"dayIndex\":1,\"exercises\":[]}]}")
                 appendLine()
                 appendLine("⚠️ QUAN TRỌNG:")
                 appendLine("- dayIndex chạy từ 0 (Thứ hai) đến 6 (Chủ nhật)")
-                appendLine("- Cố gắng thiết lập 3-5 ngày tập chính, các ngày còn lại để trống exercises: [] để làm ngày nghỉ phục hồi (Rest Day) giúp cơ phục hồi.")
+                appendLine("- Cố gắng thiết lập 3-5 ngày tập chính, các ngày còn lại để trống exercises: [] để làm ngày nghỉ phục hồi (Rest Day).")
                 appendLine("- reps=null nếu tính theo giây, durationSeconds=null nếu tính theo lần")
                 appendLine("- JSON phải luôn ở cuối phản hồi, trên một dòng riêng")
+                appendLine("- KHÔNG viết các câu dẫn hướng trước block JSON như 'Dưới đây là lịch tập mới của bạn:' vì hệ thống sẽ tự động bóc tách khối này ở chế độ nền.")
             }
 
             val userRequest = "Hãy lập lịch tập luyện 7 ngày phù hợp với các khảo sát và thể trạng cơ thể của tôi."
@@ -401,12 +535,21 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 },
                 onComplete = { fullText ->
                     val (cleanText, suggestion) = parseSuggestedWorkoutFromText(fullText)
-                    val finalText = if (cleanText.isNotBlank()) cleanText else fullText
+                    val finalText = if (cleanText.isNotBlank()) {
+                        cleanText
+                    } else if (suggestion != null) {
+                        "Lịch tập của bạn đã được PT AI thiết lập thành công! 💪"
+                    } else {
+                        fullText
+                    }
                     _state.value = _state.value.copy(assessmentAiResponse = finalText)
 
                     if (suggestion?.weeklyWorkouts != null && suggestion.weeklyWorkouts.isNotEmpty()) {
                         viewModelScope.launch {
                             withContext(Dispatchers.IO) {
+                                for (d in 0..6) {
+                                    repository.deleteCustomWorkoutDay(d)
+                                }
                                 suggestion.weeklyWorkouts.forEach { (dayIndex, exercises) ->
                                     val json = exercisesToJson(exercises)
                                     repository.upsertCustomWorkoutDay(
@@ -429,17 +572,91 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * R2: Tạo bài tập thể dục từ AI, tự động trích xuất scaleData (từ weightHistory.firstOrNull()),
+     * completedSessions (từ adminUser?.workoutCount), gender, height, lịch tập tuần và lịch sử các buổi tập gần đây.
+     */
+    fun generateWorkoutStreaming(
+        userRequest: String,
+        onChunk: (String) -> Unit,
+        onComplete: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val user = _state.value.adminUser
+            val userId = user?.id ?: 0
+            val weightMetrics = if (userId > 0) {
+                try {
+                    repository.getWeightMetricsByUserId(userId).firstOrNull() ?: emptyList()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            } else emptyList()
+
+            val scaleData = weightMetrics.firstOrNull()?.let {
+                ScaleData(
+                    weight = it.weight,
+                    bmi = it.bmi,
+                    fatPercentage = it.fatPercentage,
+                    musclePercentage = it.musclePercentage,
+                    bmr = it.bmr,
+                    fatMass = it.fatMass,
+                    skeletalMusclePercentage = it.skeletalMusclePercentage,
+                    skeletalMuscleMass = it.skeletalMuscleMass,
+                    muscleMass = it.muscleMass,
+                    waterPercentage = it.waterPercentage,
+                    waterMass = it.waterMass,
+                    visceralFat = it.visceralFat,
+                    boneMass = it.boneMass,
+                    proteinPercentage = it.proteinPercentage,
+                    obesityPercentage = it.obesityPercentage,
+                    metabolicAge = it.metabolicAge,
+                    lbm = it.lbm
+                )
+            }
+
+            val completedSessions = user?.workoutCount ?: 0
+            val gender = user?.gender ?: ""
+            val height = user?.height?.toInt() ?: 0
+            val currentWeekWorkoutsText = getCurrentWorkoutsTextForSurvey()
+            val recentSessions = if (userId > 0) {
+                try {
+                    repository.getRecentWorkoutSessions(userId, 5)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            } else emptyList()
+
+            aiManager.generateWorkoutStreaming(
+                userRequest = userRequest,
+                userName = user?.name ?: "",
+                userAge = user?.actualAge ?: 0,
+                userGoal = user?.goal ?: "",
+                scaleData = scaleData,
+                gender = gender,
+                height = height,
+                completedSessions = completedSessions,
+                currentWeekWorkoutsText = currentWeekWorkoutsText,
+                recentSessions = recentSessions,
+                onChunk = onChunk,
+                onComplete = onComplete,
+                onError = onError
+            )
+        }
+    }
+
     // ─── Room DB (thay SharedPreferences) ───
 
     fun saveCustomWorkout(dayIndex: Int, exercises: List<ParsedExercise>) {
         if (dayIndex < 0 || dayIndex > 6) return
         viewModelScope.launch {
             val json = exercisesToJson(exercises)
+            val day = CustomWorkoutDay(dayIndex = dayIndex, exercisesJson = json)
             withContext(Dispatchers.IO) {
-                repository.upsertCustomWorkoutDay(
-                    CustomWorkoutDay(dayIndex = dayIndex, exercisesJson = json)
-                )
+                repository.upsertCustomWorkoutDay(day)
             }
+            // Push lên Firestore
+            try { firestoreRepo.pushCustomWorkoutDay(day) } catch (e: Exception) { android.util.Log.e("WorkoutVM", "pushCustomWorkoutDay failed", e) }
             loadWeeklyWorkouts()
         }
     }
@@ -450,6 +667,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
             withContext(Dispatchers.IO) {
                 repository.deleteCustomWorkoutDay(dayIndex)
             }
+            // Xoá khỏi Firestore
+            try { firestoreRepo.deleteCustomWorkoutDay(dayIndex) } catch (e: Exception) { android.util.Log.e("WorkoutVM", "deleteCustomWorkoutDay failed", e) }
             loadWeeklyWorkouts()
         }
     }
@@ -466,7 +685,11 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 restSeconds = exerciseInfo.defaultRestSeconds,
                 emoji = exerciseInfo.emoji,
                 muscleGroupEmoji = exerciseInfo.muscleGroup.emoji,
-                exerciseId = exerciseInfo.id
+                exerciseId = exerciseInfo.id,
+                lottieResId = exerciseInfo.lottieResId,
+                lottieUrl = exerciseInfo.lottieUrl,
+                videoUrl = exerciseInfo.videoUrl,
+                imageUrl = exerciseInfo.imageUrl
             )
             val updatedExercises = day.exercises + newEx
             saveCustomWorkout(dayIndex, updatedExercises)
@@ -536,6 +759,7 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         // Bắt đầu với bài warmup đầu tiên
         val firstWarmup = warmup.first()
         startPhaseTimer(firstWarmup, phase = WorkoutPhase.WARMUP, index = 0)
+        WorkoutSoundManager.playPhaseTransition("Bắt đầu khởi động: ${firstWarmup.name}")
     }
 
     /** Bắt đầu bài tập từ danh sách exercises (giữ nguyên, không warmup). */
@@ -563,16 +787,18 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         )
         val firstEx = updatedExercises.first()
         startExerciseTimer(firstEx)
-        speakExerciseName(firstEx.name)
+        WorkoutSoundManager.playPhaseTransition("Bắt đầu bài tập: ${firstEx.name}")
     }
 
-    private fun startPhaseTimer(exercise: ParsedExercise, phase: WorkoutPhase, index: Int) {
+    private fun startPhaseTimer(exercise: ParsedExercise, phase: WorkoutPhase, index: Int, preserveTimer: Boolean = false) {
         stopTimer()
-        val seconds = exercise.durationSeconds ?: 15
-        _state.value = _state.value.copy(
-            playerData = _state.value.playerData.copy(timerSeconds = seconds)
-        )
-        timerJob = viewModelScope.launch {
+        if (!preserveTimer) {
+            val seconds = exercise.durationSeconds ?: 15
+            _state.value = _state.value.copy(
+                playerData = _state.value.playerData.copy(timerSeconds = seconds)
+            )
+        }
+        phaseTimerJob = viewModelScope.launch {
             while (true) {
                 delay(1000)
                 val pd = _state.value.playerData
@@ -581,10 +807,14 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                     pd.playerState != WorkoutPlayerState.PLAYING) break
                 val newTimer = pd.timerSeconds - 1
                 val newElapsed = pd.totalElapsedSeconds + 1
+
+                val ctx = getApplication<Application>()
+                if (newTimer in 1..3) {
+                    WorkoutSoundManager.playCountdownTick(newTimer, ctx)
+                }
+
                 if (newTimer <= 0) {
-                    // Rung + beep khi hết giờ
-                    val ctx = getApplication<Application>()
-                    WorkoutSoundManager.vibrate(ctx, 150)
+                    WorkoutSoundManager.playCountdownTick(0, ctx)
                     _state.value = _state.value.copy(
                         playerData = pd.copy(
                             timerSeconds = 0,
@@ -633,6 +863,7 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                             currentExerciseIndex = nextIdx
                         )
                     )
+                    speakExerciseName(nextEx.name)
                     startPhaseTimer(nextEx, WorkoutPhase.WARMUP, nextIdx)
                 }
             }
@@ -653,6 +884,7 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                             currentExerciseIndex = nextIdx
                         )
                     )
+                    speakExerciseName(nextEx.name)
                     startPhaseTimer(nextEx, WorkoutPhase.COOLDOWN, nextIdx)
                 }
             }
@@ -665,19 +897,21 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         val cooldown = pd.cooldownExercises.ifEmpty {
             listOf(ParsedExercise("Giãn cơ", 1, null, 30, 5, emoji = "🧘"))
         }
+        val firstCooldown = cooldown.first()
         _state.value = _state.value.copy(
             playerData = pd.copy(
                 playerState = WorkoutPlayerState.COOLING_DOWN,
                 phaseName = "🧘 THƯ GIÃN",
                 currentPhase = WorkoutPhase.COOLDOWN,
-                timerSeconds = cooldown.first().durationSeconds ?: 30
+                timerSeconds = firstCooldown.durationSeconds ?: 30
             )
         )
-        startPhaseTimer(cooldown.first(), WorkoutPhase.COOLDOWN, 0)
+        startPhaseTimer(firstCooldown, WorkoutPhase.COOLDOWN, 0)
+        WorkoutSoundManager.playPhaseTransition("Bắt đầu thư giãn: ${firstCooldown.name}")
     }
 
-    /** Tạm dừng / Tiếp tục. */
-    fun togglePause() {
+    /** Tạm dừng Workout Player và lưu lại trạng thái trước khi tạm dừng. */
+    fun pauseWorkout() {
         val pd = _state.value.playerData
         when (pd.playerState) {
             WorkoutPlayerState.PLAYING,
@@ -685,38 +919,78 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
             WorkoutPlayerState.COOLING_DOWN,
             WorkoutPlayerState.RESTING -> {
                 stopTimer()
+                WorkoutSoundManager.stop()
                 _state.value = _state.value.copy(
-                    playerData = pd.copy(playerState = WorkoutPlayerState.PAUSED)
+                    playerData = pd.copy(
+                        playerState = WorkoutPlayerState.PAUSED,
+                        pausedFromState = pd.playerState
+                    )
                 )
             }
-            WorkoutPlayerState.PAUSED -> {
-                val ex = when (pd.currentPhase) {
-                    WorkoutPhase.WARMUP -> pd.warmupExercises.getOrNull(pd.currentExerciseIndex)
-                    WorkoutPhase.COOLDOWN -> pd.cooldownExercises.getOrNull(pd.currentExerciseIndex)
-                    else -> pd.currentExercise
-                } ?: return
-                when (pd.currentPhase) {
-                    WorkoutPhase.WARMUP -> {
-                        _state.value = _state.value.copy(
-                            playerData = pd.copy(playerState = WorkoutPlayerState.WARMING_UP)
-                        )
-                        startPhaseTimer(ex, WorkoutPhase.WARMUP, pd.currentExerciseIndex)
-                    }
-                    WorkoutPhase.MAIN -> {
-                        _state.value = _state.value.copy(
-                            playerData = pd.copy(playerState = WorkoutPlayerState.PLAYING)
-                        )
-                        startExerciseTimer(ex, preserveTimer = true)
-                    }
-                    WorkoutPhase.COOLDOWN -> {
-                        _state.value = _state.value.copy(
-                            playerData = pd.copy(playerState = WorkoutPlayerState.COOLING_DOWN)
-                        )
-                        startPhaseTimer(ex, WorkoutPhase.COOLDOWN, pd.currentExerciseIndex)
-                    }
-                }
-            }
             else -> {}
+        }
+    }
+
+    /** Tiếp tục Workout Player từ trạng thái trước khi tạm dừng. */
+    fun resumeWorkout() {
+        val pd = _state.value.playerData
+        if (pd.playerState != WorkoutPlayerState.PAUSED) return
+        WorkoutSoundManager.speak("Tiếp tục tập luyện")
+
+        val previousState = pd.pausedFromState
+        val ex = when (pd.currentPhase) {
+            WorkoutPhase.WARMUP -> pd.warmupExercises.getOrNull(pd.currentExerciseIndex)
+            WorkoutPhase.COOLDOWN -> pd.cooldownExercises.getOrNull(pd.currentExerciseIndex)
+            else -> pd.currentExercise
+        } ?: return
+
+        when (previousState) {
+            WorkoutPlayerState.RESTING -> {
+                _state.value = _state.value.copy(
+                    playerData = pd.copy(
+                        playerState = WorkoutPlayerState.RESTING,
+                        pausedFromState = null
+                    )
+                )
+                startRestTimer(ex)
+            }
+            WorkoutPlayerState.WARMING_UP -> {
+                _state.value = _state.value.copy(
+                    playerData = pd.copy(
+                        playerState = WorkoutPlayerState.WARMING_UP,
+                        pausedFromState = null
+                    )
+                )
+                startPhaseTimer(ex, WorkoutPhase.WARMUP, pd.currentExerciseIndex, preserveTimer = true)
+            }
+            WorkoutPlayerState.COOLING_DOWN -> {
+                _state.value = _state.value.copy(
+                    playerData = pd.copy(
+                        playerState = WorkoutPlayerState.COOLING_DOWN,
+                        pausedFromState = null
+                    )
+                )
+                startPhaseTimer(ex, WorkoutPhase.COOLDOWN, pd.currentExerciseIndex, preserveTimer = true)
+            }
+            else -> {
+                _state.value = _state.value.copy(
+                    playerData = pd.copy(
+                        playerState = WorkoutPlayerState.PLAYING,
+                        pausedFromState = null
+                    )
+                )
+                startExerciseTimer(ex, preserveTimer = true)
+            }
+        }
+    }
+
+    /** Tạm dừng / Tiếp tục. */
+    fun togglePause() {
+        val pd = _state.value.playerData
+        if (pd.playerState == WorkoutPlayerState.PAUSED) {
+            resumeWorkout()
+        } else {
+            pauseWorkout()
         }
     }
 
@@ -824,6 +1098,7 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                         timerSeconds = ex.restSeconds
                     )
                 )
+                WorkoutSoundManager.playPhaseTransition("Nghỉ ngơi. Bài tiếp theo là ${nextEx.name}")
                 startRestTimer(nextEx)
             }
         } else {
@@ -836,6 +1111,7 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                     timerSeconds = ex.restSeconds
                 )
             )
+            WorkoutSoundManager.playPhaseTransition("Nghỉ ngơi ${ex.restSeconds} giây")
             startRestTimer(ex, sameExercise = true)
         }
     }
@@ -859,6 +1135,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         // Sound + vibration celebration
         val ctx = getApplication<Application>()
         WorkoutSoundManager.vibrateCelebration(ctx)
+        WorkoutSoundManager.playCompletionFanfare()
+        WorkoutSoundManager.playPhaseTransition("Chúc mừng bạn đã hoàn thành bài tập!")
 
         val userId = _state.value.adminUser?.id ?: 0
         if (userId > 0) {
@@ -875,6 +1153,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                     repository.insertWorkoutSession(session)
                     repository.addWorkoutXp(userId, cappedXp)
                 }
+                // Push lên Firestore
+                try { firestoreRepo.pushWorkoutSession(session) } catch (e: Exception) { android.util.Log.e("WorkoutVM", "pushWorkoutSession failed", e) }
             }
         }
     }
@@ -921,6 +1201,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
     fun submitSurvey(
         difficulty: String,
         painLocations: List<String>,
+        intensityAdjustment: String,
+        exercisesToChange: List<String>,
         increaseSetsExercises: List<String>,
         otherFeedback: String
     ) {
@@ -938,7 +1220,43 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         )
 
         viewModelScope.launch {
-            // Lấy lịch tập cả tuần hiện tại
+            val user = _state.value.adminUser
+            val userId = user?.id ?: 0
+            val weightMetrics = if (userId > 0) {
+                try {
+                    repository.getWeightMetricsByUserId(userId).firstOrNull() ?: emptyList()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            } else emptyList()
+
+            val scaleData = weightMetrics.firstOrNull()?.let {
+                ScaleData(
+                    weight = it.weight,
+                    bmi = it.bmi,
+                    fatPercentage = it.fatPercentage,
+                    musclePercentage = it.musclePercentage,
+                    bmr = it.bmr,
+                    fatMass = it.fatMass,
+                    skeletalMusclePercentage = it.skeletalMusclePercentage,
+                    skeletalMuscleMass = it.skeletalMuscleMass,
+                    muscleMass = it.muscleMass,
+                    waterPercentage = it.waterPercentage,
+                    waterMass = it.waterMass,
+                    visceralFat = it.visceralFat,
+                    boneMass = it.boneMass,
+                    proteinPercentage = it.proteinPercentage,
+                    obesityPercentage = it.obesityPercentage,
+                    metabolicAge = it.metabolicAge,
+                    lbm = it.lbm
+                )
+            }
+
+            val completedSessions = user?.workoutCount ?: 0
+            val fitnessLevel = AiAnalysisManager.inferFitnessLevel(completedSessions)
+
+            val savedEquipment = _state.value.lastAssessmentEquipment
+            val savedPhysicalCapacity = _state.value.lastAssessmentPhysicalCapacity
             val currentWorkoutsText = getCurrentWorkoutsTextForSurvey()
             val dayNames = listOf("Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật")
             val dayName = dayNames.getOrElse(dayIdx) { "Hôm nay" }
@@ -946,12 +1264,40 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 appendLine("Bạn là FitBot - Huấn luyện viên cá nhân AI chuyên nghiệp.")
                 appendLine("Người dùng vừa hoàn thành buổi tập ngày $dayName và gửi phản hồi khảo sát sau buổi tập.")
                 appendLine()
+                appendLine("THÔNG TIN CƠ THỂ VÀ CHỈ SỐ SỨC KHỎE:")
+                if (user != null) {
+                    appendLine("- Tên: ${user.name}, Tuổi: ${user.actualAge}, Giới tính: ${user.gender}, Chiều cao: ${user.height} cm, Mục tiêu: ${user.goal}")
+                }
+                appendLine("- Trình độ thể lực: $fitnessLevel (Tổng số buổi tập: $completedSessions)")
+                if (savedPhysicalCapacity.isNotBlank()) {
+                    appendLine("- Khả năng thể chất thực tế (tự đánh giá từ đầu): $savedPhysicalCapacity")
+                    appendLine("  → ĐÂY LÀ CHỈ SỐ QUAN TRỌNG NHẤT để xác định cường độ phù hợp. Không giảm nhẹ đáng kể trừ khi người dùng yêu cầu.")
+                }
+                if (scaleData != null) {
+                    appendLine("- Chỉ số đo: Cân nặng ${scaleData.weight} kg, BMI ${scaleData.bmi}, Mỡ ${scaleData.fatPercentage}%, Cơ ${scaleData.musclePercentage}%, BMR ${scaleData.bmr} kcal")
+                    appendLine("  ⚠️ BMI cao KHÔNG đồng nghĩa sức khỏe kém — hãy dựa vào khả năng thể chất thực tế ở trên.")
+                }
+                if (savedEquipment.isNotBlank()) {
+                    appendLine("- Địa điểm & dụng cụ tập: $savedEquipment")
+                    if (savedEquipment.contains("Phòng Gym")) {
+                        appendLine("  → PHÒNG GYM: Khi thay thế bài tập, bắt buộc ưu tiên bài tập máy tập/tạ (Leg Press, Lat Pulldown, Cable Row, Chest Press Machine...). KHÔNG thay thành bài tập tay không thuần túy.")
+                    } else if (savedEquipment.contains("Tập tại nhà (Không cần dụng cụ)")) {
+                        appendLine("  → TẬP TAY KHÔNG: Chỉ thay thế bằng bodyweight exercises. Không yêu cầu dụng cụ.")
+                    } else {
+                        appendLine("  → HOME GYM: Thay thế bài tập phải phù hợp với dụng cụ sẵn có: $savedEquipment")
+                    }
+                }
+                appendLine()
                 appendLine("THÔNG TIN KHẢO SÁT:")
                 appendLine("- Độ khó tổng thể: $difficulty")
                 if (painLocations.isNotEmpty() && !(painLocations.size == 1 && painLocations.contains("Không đau nhức"))) {
                     appendLine("- Vị trí đau nhức: ${painLocations.joinToString(", ")}")
                 } else {
                     appendLine("- Không có đau nhức.")
+                }
+                appendLine("- Mong muốn điều chỉnh cường độ: $intensityAdjustment")
+                if (exercisesToChange.isNotEmpty()) {
+                    appendLine("- Các bài tập muốn THAY THẾ (đổi bài khác): ${exercisesToChange.joinToString(", ")}")
                 }
                 if (increaseSetsExercises.isNotEmpty()) {
                     appendLine("- Bài tập muốn tăng hiệp: ${increaseSetsExercises.joinToString(", ")}")
@@ -961,8 +1307,13 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 }
                 appendLine()
                 appendLine("NHIỆM VỤ CỦA BẠN:")
-                appendLine("1. Dựa trên phản hồi khảo sát, phân tích và điều chỉnh lịch tập CỦA TOÀN BỘ TUẦN (tất cả các ngày) cho phù hợp hơn với thể trạng và mong muốn của người dùng.")
-                appendLine("2. Giải thích CHI TIẾT bằng tiếng Việt về những thay đổi bạn đã thực hiện (ví dụ: thay thế bài tập gây áp lực lên khớp gối, tăng thêm hiệp cho bài tập quá dễ, điều chỉnh độ khó, v.v.).")
+                appendLine("1. Dựa trên phản hồi khảo sát, phân tích và điều chỉnh lịch tập CỦA TOÀN BỘ TUẦN (tất cả các ngày) cho phù hợp hơn.")
+                appendLine("   - Nếu đau khớp gối/lưng/vai: thay thế bài ảnh hưởng vùng đó bằng bài an toàn hơn (low-impact) cho cả tuần.")
+                appendLine("   - Nếu mong muốn 'Giảm cường độ': giảm bớt 1 hiệp hoặc giảm số reps/giây.")
+                appendLine("   - Nếu mong muốn 'Tăng cường độ': tăng thêm reps hoặc sets, thậm chí thêm superset nếu thể lực xuất sắc.")
+                appendLine("   - Bài tập muốn THAY THẾ: đổi sang bài tập tương đương nhưng phù hợp hơn, ĐÚNG loại dụng cụ sẵn có.")
+                appendLine("   - Tăng thêm hiệp cho các bài tập được chọn trong 'Bài tập muốn tăng hiệp'.")
+                appendLine("2. Giải thích CHI TIẾT bằng tiếng Việt về những thay đổi bạn đã thực hiện.")
                 appendLine()
                 appendLine("3. Cuối cùng, đính kèm khối JSON chứa lịch tập tuần MỚI với định dạng sau:")
                 appendLine("{\"action\":\"suggest_weekly_workout\",\"days\":[{\"dayIndex\":0,\"exercises\":[{\"name\":\"Tên bài tập\",\"sets\":3,\"reps\":12,\"durationSeconds\":null,\"restSeconds\":60,\"notes\":\"Hướng dẫn\",\"emoji\":\"💪\",\"muscleGroupEmoji\":\"🏋️\"}]},{\"dayIndex\":1,\"exercises\":[]}]}")
@@ -972,8 +1323,7 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 appendLine("- Nếu ngày nào là ngày nghỉ, hãy để exercises: []")
                 appendLine("- reps=null nếu tính theo giây, durationSeconds=null nếu tính theo lần")
                 appendLine("- JSON phải luôn ở cuối phản hồi, trên một dòng riêng")
-                appendLine("- KHÔNG giữ lại các bài tập gây đau khớp gối/lưng/vai/cổ tay mà hãy thay thế bằng bài tập an toàn hơn")
-                appendLine("- Điều chỉnh độ khó cho toàn bộ tuần nếu cần")
+                appendLine("- KHÔNG viết các câu dẫn hướng giới thiệu khối JSON.")
             }
 
             val userMessage = buildString {
@@ -982,11 +1332,15 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 if (painLocations.isNotEmpty() && !(painLocations.size == 1 && painLocations.contains("Không đau nhức"))) {
                     appendLine("- Tôi bị đau ở: ${painLocations.joinToString(", ")}")
                 }
+                appendLine("- Cường độ mong muốn: $intensityAdjustment")
+                if (exercisesToChange.isNotEmpty()) {
+                    appendLine("- Tôi muốn thay thế bài tập: ${exercisesToChange.joinToString(", ")}")
+                }
                 if (increaseSetsExercises.isNotEmpty()) {
                     appendLine("- Tôi muốn tăng hiệp cho: ${increaseSetsExercises.joinToString(", ")}")
                 }
                 if (otherFeedback.isNotBlank()) {
-                    appendLine("- $otherFeedback")
+                    appendLine("- Ý kiến khác: $otherFeedback")
                 }
                 appendLine()
                 appendLine("Hãy phân tích và điều chỉnh lịch tập của tôi dựa trên phản hồi này.")
@@ -1003,13 +1357,23 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 onComplete = { fullText ->
                     // Parse JSON suggest_weekly_workout và tự động lưu
                     val (cleanText, suggestion) = parseSuggestedWorkoutFromText(fullText)
-                    val finalText = if (cleanText.isNotBlank()) cleanText else fullText
+                    val finalText = if (cleanText.isNotBlank()) {
+                        cleanText
+                    } else if (suggestion != null) {
+                        "Lịch tập của bạn đã được PT AI điều chỉnh và cập nhật thành công! 💪"
+                    } else {
+                        fullText
+                    }
                     _state.value = _state.value.copy(surveyAiResponse = finalText)
 
                     // Tự động lưu lịch tập mới vào Room DB
                     if (suggestion?.weeklyWorkouts != null && suggestion.weeklyWorkouts.isNotEmpty()) {
                         viewModelScope.launch {
                             withContext(Dispatchers.IO) {
+                                // Xóa toàn bộ lịch cũ trước khi lưu mới để tránh bài tập cũ bị giữ lại
+                                for (d in 0..6) {
+                                    repository.deleteCustomWorkoutDay(d)
+                                }
                                 suggestion.weeklyWorkouts.forEach { (dayIndex, exercises) ->
                                     val json = exercisesToJson(exercises)
                                     repository.upsertCustomWorkoutDay(
@@ -1049,20 +1413,31 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun getCurrentWorkoutsTextForSurvey(): String {
         return withContext(Dispatchers.IO) {
             try {
-                val customDays = repository.getAllCustomWorkoutDays().first()
+                val customDays = repository.getAllCustomWorkoutDays().firstOrNull() ?: emptyList()
                 val customMap = customDays.associateBy { it.dayIndex }
+                val userId = _state.value.adminUser?.id ?: 0
+                val hasCompleted = if (userId > 0) {
+                    prefs.getBoolean("has_completed_workout_assessment_${userId}", false)
+                } else {
+                    prefs.getBoolean("has_completed_workout_assessment", false)
+                }
 
                 buildString {
                     for (i in 0..6) {
                         val dayDefault = defaultWeeklyWorkouts[i]
                         val customDay = customMap[i]
-                        val exercises = if (customDay != null && !dayDefault.isRestDay) {
+                        val exercises = if (customDay != null) {
                             parseExercisesFromJson(customDay.exercisesJson)
                         } else {
-                            dayDefault.exercises
+                            if (hasCompleted) emptyList() else dayDefault.exercises
+                        }
+                        val isRest = if (customDay != null) {
+                            exercises.isEmpty()
+                        } else {
+                            if (hasCompleted) true else dayDefault.isRestDay
                         }
                         appendLine("Ngày ${i} (${dayDefault.dayName}):")
-                        if (dayDefault.isRestDay) {
+                        if (isRest) {
                             appendLine("  Ngày nghỉ phục hồi")
                         } else {
                             if (exercises.isEmpty()) {
@@ -1077,13 +1452,24 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                 }
-            } catch (_: Exception) { "" }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                ""
+            }
         }
     }
 
     // ========================================================================
     //  TIMERS
     // ========================================================================
+
+    private val motivationalPhrases = listOf(
+        "Cố lên, bạn đang làm rất tốt!",
+        "Giữ nhịp thở đều đặn!",
+        "Đẩy hết sức nào!",
+        "Tập trung vào cảm nhận nhóm cơ!",
+        "Tuyệt vời, tiếp tục duy trì nhịp độ!"
+    )
 
     private fun startExerciseTimer(exercise: ParsedExercise, preserveTimer: Boolean = false) {
         stopTimer()
@@ -1095,15 +1481,21 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
         }
+        val totalSec = exercise.durationSeconds ?: 30
+        val halfPoint = totalSec / 2
+        var spokeMotivational = false
+
         timerJob = viewModelScope.launch {
             while (true) {
                 delay(1000)
                 var reachedZero = false
+                var currentTimer = 0
                 _state.update { current ->
                     val pd = current.playerData
                     if (pd.playerState != WorkoutPlayerState.PLAYING) return@update current
                     val newTimer = pd.timerSeconds - 1
                     val newElapsed = pd.totalElapsedSeconds + 1
+                    currentTimer = newTimer
                     if (newTimer <= 0) {
                         reachedZero = true
                         current.copy(
@@ -1122,9 +1514,16 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 
+                val ctx = getApplication<Application>()
+                if (currentTimer in 1..3) {
+                    WorkoutSoundManager.playCountdownTick(currentTimer, ctx)
+                } else if (!spokeMotivational && totalSec >= 10 && currentTimer == halfPoint) {
+                    spokeMotivational = true
+                    WorkoutSoundManager.speakMotivationalPrompt(motivationalPhrases.random())
+                }
+
                 if (reachedZero) {
-                    val ctx = getApplication<Application>()
-                    WorkoutSoundManager.vibrate(ctx, 150)
+                    WorkoutSoundManager.playCountdownTick(0, ctx)
                     completeCurrentSet()
                     break
                 }
@@ -1134,10 +1533,15 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
 
     private fun startRestTimer(nextExercise: ParsedExercise, sameExercise: Boolean = false) {
         stopTimer()
+        val initialRestSec = _state.value.playerData.timerSeconds.let { if (it > 0) it else 30 }
+        val halfPoint = initialRestSec / 2
+        var spokeMotivational = false
+
         timerJob = viewModelScope.launch {
             while (true) {
                 delay(1000)
                 var reachedZero = false
+                var currentRest = 0
                 var nextExToSpeak: ParsedExercise? = null
                 _state.update { current ->
                     val pd = current.playerData
@@ -1145,6 +1549,7 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                     if (pd.playerState != WorkoutPlayerState.RESTING) return@update current
                     val newRest = pd.timerSeconds - 1
                     val newElapsed = pd.totalElapsedSeconds + 1
+                    currentRest = newRest
                     if (newRest <= 0) {
                         reachedZero = true
                         val nextEx = if (sameExercise) pd.currentExercise else nextExercise
@@ -1167,9 +1572,16 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
 
+                val ctx = getApplication<Application>()
+                if (currentRest in 1..3) {
+                    WorkoutSoundManager.playCountdownTick(currentRest, ctx)
+                } else if (!spokeMotivational && initialRestSec >= 10 && currentRest == halfPoint) {
+                    spokeMotivational = true
+                    WorkoutSoundManager.speakMotivationalPrompt(motivationalPhrases.random())
+                }
+
                 if (reachedZero) {
-                    val ctx = getApplication<Application>()
-                    WorkoutSoundManager.vibrate(ctx, 200)
+                    WorkoutSoundManager.playCountdownTick(0, ctx)
                     nextExToSpeak?.let { ex ->
                         speakExerciseName(ex.name)
                         startExerciseTimer(ex)
@@ -1205,6 +1617,17 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
     private fun stopTimer() {
         timerJob?.cancel()
         timerJob = null
+        phaseTimerJob?.cancel()
+        phaseTimerJob = null
+    }
+
+    /** Dừng hoàn toàn Workout Player, hủy tất cả timer, reset state và dừng âm thanh. */
+    fun stopPlayer() {
+        stopTimer()
+        WorkoutSoundManager.stop()
+        _state.update { current ->
+            current.copy(playerData = WorkoutPlayerData())
+        }
     }
 
     // ========================================================================
@@ -1230,9 +1653,22 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
 
     // ─── (Package-level JSON helpers moved outside class) ───
 
+    /** Gracefully handles lifecycle ON_PAUSE (e.g. app backgrounded or screen rotated). Stops audio without resetting workout state to IDLE. */
+    fun onLifecyclePause() {
+        val pd = _state.value.playerData
+        if (pd.playerState != WorkoutPlayerState.IDLE && pd.playerState != WorkoutPlayerState.COMPLETED) {
+            WorkoutSoundManager.stop()
+        }
+    }
+
+    /** Gracefully handles lifecycle ON_RESUME. Retains active workout state. */
+    fun onLifecycleResume() {
+        // Active workout state retained across screen rotation and lifecycle transitions
+    }
+
     override fun onCleared() {
         super.onCleared()
-        stopTimer()
+        stopPlayer()
         WorkoutSoundManager.release()
     }
 }

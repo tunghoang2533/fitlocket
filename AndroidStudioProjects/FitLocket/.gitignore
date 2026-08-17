@@ -13,3 +13,13 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Agent & temporary files
+.agents/
+.kilo/
+.zcode/
+raw_diff.txt
+nul
+fitlocket_analysis_report*.md
+fitlocket_android_analysis_report.md
+skills-lock.json

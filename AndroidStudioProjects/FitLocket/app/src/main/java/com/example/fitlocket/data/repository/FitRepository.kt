@@ -2,15 +2,17 @@ package com.example.fitlocket.data.repository
 
 import com.example.fitlocket.data.dao.FitDao
 import com.example.fitlocket.data.model.*
+import androidx.paging.PagingSource
 import kotlinx.coroutines.flow.Flow
 
 class FitRepository(private val fitDao: FitDao) {
+    private val firestoreRepo = FirestoreRepository()
     // ─── User / Thành viên ───
     val allUsers: Flow<List<User>> = fitDao.getAllUsers()
 
     fun getUserById(userId: Int): Flow<User?> = fitDao.getUserById(userId)
     suspend fun insertUser(user: User) = fitDao.insertUser(user)
-    /** Xoá thành viên + toàn bộ dữ liệu (cân, ảnh, nước, mục tiêu, calo, preset) của họ. */
+    /** Xoá thành viên + toàn bộ dữ liệu (cân, ảnh, nước, mục tiêu, calo, preset, buổi tập) của họ. */
     suspend fun deleteUser(user: User) {
         fitDao.deleteWeightMetricsByUserId(user.id)
         fitDao.deleteMediaPostsByUserId(user.id)
@@ -18,10 +20,13 @@ class FitRepository(private val fitDao: FitDao) {
         fitDao.deleteWeightGoalsByUserId(user.id)
         fitDao.deleteCalorieEntriesByUserId(user.id)
         fitDao.deleteMealPresetsByUserId(user.id)
+        fitDao.deleteWorkoutSessionsByUserId(user.id)
         fitDao.deleteUser(user)
     }
     suspend fun updateUser(user: User) = fitDao.updateUser(user)
     suspend fun updateLastWeight(userId: Int, weight: Double) = fitDao.updateLastWeight(userId, weight)
+    suspend fun updateUserHealthProfile(userId: Int, allergies: String?, medicalConditions: String?, dietaryPreferences: String?) =
+        fitDao.updateUserHealthProfile(userId, allergies, medicalConditions, dietaryPreferences)
 
     // ─── Weight Metrics / Chỉ số cân ───
     val allWeightMetrics: Flow<List<WeightMetric>> = fitDao.getAllWeightMetrics()
@@ -40,13 +45,20 @@ class FitRepository(private val fitDao: FitDao) {
     // ─── Chat Sessions / Lịch sử AI ───
     val allChatSessions: Flow<List<ChatSession>> = fitDao.getAllChatSessions()
     fun getChatSessionsByUserId(userId: Int): Flow<List<ChatSession>> = fitDao.getChatSessionsByUserId(userId)
-    suspend fun insertChatSession(session: ChatSession) = fitDao.insertChatSession(session)
-    suspend fun deleteChatSession(session: ChatSession) = fitDao.deleteChatSession(session)
+    suspend fun insertChatSession(session: ChatSession) {
+        fitDao.insertChatSession(session)
+        try { firestoreRepo.pushChatSession(session) } catch (e: Exception) { android.util.Log.e("FitRepository", "pushChatSession failed", e) }
+    }
+    suspend fun deleteChatSession(session: ChatSession) {
+        fitDao.deleteChatSession(session)
+        try { firestoreRepo.deleteChatSession(session) } catch (e: Exception) { android.util.Log.e("FitRepository", "deleteChatSession failed", e) }
+    }
     suspend fun deleteAllChatSessions() = fitDao.deleteAllChatSessions()
 
     // ─── Workout Sessions / Lịch sử tập luyện ───
     val allWorkoutSessions: Flow<List<WorkoutSession>> = fitDao.getAllWorkoutSessions()
     fun getWorkoutSessionsByUserId(userId: Int): Flow<List<WorkoutSession>> = fitDao.getWorkoutSessionsByUserId(userId)
+    suspend fun getRecentWorkoutSessions(userId: Int, limit: Int): List<WorkoutSession> = fitDao.getRecentWorkoutSessions(userId, limit)
     suspend fun insertWorkoutSession(session: WorkoutSession) = fitDao.insertWorkoutSession(session)
     suspend fun deleteWorkoutSession(session: WorkoutSession) = fitDao.deleteWorkoutSession(session)
 
@@ -90,6 +102,9 @@ class FitRepository(private val fitDao: FitDao) {
         fitDao.getCalorieEntriesForDay(userId, startOfDay, endOfDay)
     suspend fun getTotalCaloriesForDay(userId: Int, startOfDay: Long, endOfDay: Long): Int =
         fitDao.getTotalCaloriesForDay(userId, startOfDay, endOfDay)
+    /** Single-query fetch of all entries in a time range — use this instead of looping day-by-day */
+    suspend fun getCalorieEntriesInRange(userId: Int, startTime: Long, endTime: Long): List<CalorieEntry> =
+        fitDao.getCalorieEntriesInRange(userId, startTime, endTime)
     fun getAllCalorieEntries(userId: Int): Flow<List<CalorieEntry>> = fitDao.getAllCalorieEntries(userId)
     suspend fun updateCalorieEntry(entry: CalorieEntry) = fitDao.updateCalorieEntry(entry)
     suspend fun deleteCalorieEntry(entry: CalorieEntry) = fitDao.deleteCalorieEntry(entry)
@@ -104,4 +119,12 @@ class FitRepository(private val fitDao: FitDao) {
     suspend fun getCustomWorkoutDay(dayIndex: Int): CustomWorkoutDay? = fitDao.getCustomWorkoutDay(dayIndex)
     fun getAllCustomWorkoutDays(): Flow<List<CustomWorkoutDay>> = fitDao.getAllCustomWorkoutDays()
     suspend fun deleteCustomWorkoutDay(dayIndex: Int) = fitDao.deleteCustomWorkoutDay(dayIndex)
+    suspend fun deleteAllCustomWorkoutDays() = fitDao.deleteAllCustomWorkoutDays()
+
+    // ─── Paging Sources ───
+    fun getWeightMetricsPaging(userId: Int): PagingSource<Int, WeightMetric> = fitDao.getWeightMetricsPaging(userId)
+    fun getCalorieEntriesPaging(userId: Int): PagingSource<Int, CalorieEntry> = fitDao.getCalorieEntriesPaging(userId)
+    fun getWaterEntriesPaging(userId: Int): PagingSource<Int, WaterEntry> = fitDao.getWaterEntriesPaging(userId)
+    fun getPostsPaging(userId: Int): PagingSource<Int, MediaPost> = fitDao.getPostsPaging(userId)
+    fun getWorkoutSessionsPaging(userId: Int): PagingSource<Int, WorkoutSession> = fitDao.getWorkoutSessionsPaging(userId)
 }

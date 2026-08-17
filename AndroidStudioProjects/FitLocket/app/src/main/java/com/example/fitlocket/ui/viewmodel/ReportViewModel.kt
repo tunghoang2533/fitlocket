@@ -9,10 +9,13 @@ import com.example.fitlocket.data.health.HealthSyncManager
 import com.example.fitlocket.data.model.*
 import com.example.fitlocket.data.repository.FitRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.*
@@ -92,7 +95,7 @@ class ReportViewModel(application: Application) : AndroidViewModel(application) 
             _report.value = _report.value.copy(isLoading = true)
 
             // Lấy user đầu tiên
-            val users = withContext(Dispatchers.IO) { repository.allUsers.first() }
+            val users = withContext(Dispatchers.IO) { repository.allUsers.firstOrNull() ?: emptyList() }
             val user = users.firstOrNull()
             val userId = user?.id ?: 0
 
@@ -101,26 +104,29 @@ class ReportViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
 
-            // Lấy weight metrics trong tháng
-            val allWeights = withContext(Dispatchers.IO) {
-                repository.getWeightMetricsByUserId(userId).first()
+            // Fetch dữ liệu song song (parallel) — giảm thời gian chờ
+            val (allWeights, allWorkouts, allWater) = coroutineScope {
+                val weightsDeferred = async(Dispatchers.IO) {
+                    repository.getWeightMetricsByUserId(userId).firstOrNull() ?: emptyList()
+                }
+                val workoutsDeferred = async(Dispatchers.IO) {
+                    repository.getWorkoutSessionsByUserId(userId).firstOrNull() ?: emptyList()
+                }
+                val waterDeferred = async(Dispatchers.IO) {
+                    repository.getAllWaterEntries(userId).firstOrNull() ?: emptyList()
+                }
+                Triple(weightsDeferred.await(), workoutsDeferred.await(), waterDeferred.await())
             }
+
+            // Filter theo tháng đã chọn
             val monthWeights = allWeights.filter { m ->
                 m.timestamp in startMillis until endMillis
             }.sortedBy { it.timestamp }
 
-            // Lấy workout sessions trong tháng
-            val allWorkouts = withContext(Dispatchers.IO) {
-                repository.getWorkoutSessionsByUserId(userId).first()
-            }
             val monthWorkouts = allWorkouts.filter { w ->
                 w.timestamp in startMillis until endMillis
             }
 
-            // Lấy water entries trong tháng
-            val allWater = withContext(Dispatchers.IO) {
-                repository.getAllWaterEntries(userId).first()
-            }
             val monthWater = allWater.filter { w ->
                 w.timestamp in startMillis until endMillis
             }
@@ -129,15 +135,19 @@ class ReportViewModel(application: Application) : AndroidViewModel(application) 
             val weightStart = monthWeights.firstOrNull()?.weight
             val weightCurrent = monthWeights.lastOrNull()?.weight
             val weightAvg = if (monthWeights.isNotEmpty()) {
-                monthWeights.map { it.weight }.average()
+                val avg = monthWeights.map { it.weight }.average()
+                if (avg.isNaN()) null else avg
             } else null
             val weightMin = monthWeights.minOfOrNull { it.weight }
             val weightMax = monthWeights.maxOfOrNull { it.weight }
             val bmiAvg = if (monthWeights.isNotEmpty()) {
-                monthWeights.map { it.bmi }.average()
+                val avg = monthWeights.map { it.bmi }.average()
+                if (avg.isNaN()) null else avg
             } else null
-            val fatAvg = if (monthWeights.isNotEmpty()) {
-                monthWeights.filter { it.fatPercentage > 0 }.map { it.fatPercentage }.average().takeIf { !it.isNaN() }
+            val validFats = monthWeights.filter { it.fatPercentage > 0 }.map { it.fatPercentage }
+            val fatAvg = if (validFats.isNotEmpty()) {
+                val avg = validFats.average()
+                if (avg.isNaN()) null else avg
             } else null
 
             // Workout stats
@@ -157,14 +167,16 @@ class ReportViewModel(application: Application) : AndroidViewModel(application) 
 
             if (healthSyncManager.isAvailable) {
                 try {
-                    // Tối ưu: CHỈ gọi 1 API thay vì 31 lần
-                    // Dùng readStepsByDay để đọc cả tháng trong 1 request và group theo ngày
                     dailyStepsMap = healthSyncManager.readStepsByDay(startOfMonth, endOfMonth)
                     totalSteps = dailyStepsMap.values.sum()
                     avgDailySteps = if (daysInMonth > 0) totalSteps / daysInMonth else 0
                 } catch (e: Exception) {
                     android.util.Log.e("ReportViewModel", "Failed to fetch steps from healthSyncManager", e)
                 }
+            }
+
+            fun round1Decimal(value: Double?): Double? {
+                return value?.let { if (it.isNaN()) null else kotlin.math.round(it * 10) / 10.0 }
             }
 
             _report.value = MonthlyReportData(
@@ -176,11 +188,11 @@ class ReportViewModel(application: Application) : AndroidViewModel(application) 
                 user = user,
                 weightStart = weightStart,
                 weightCurrent = weightCurrent,
-                weightAvg = weightAvg?.let { kotlin.math.round(it * 10) / 10.0 },
-                weightMin = weightMin?.let { kotlin.math.round(it * 10) / 10.0 },
-                weightMax = weightMax?.let { kotlin.math.round(it * 10) / 10.0 },
-                bmiAvg = bmiAvg?.let { kotlin.math.round(it * 10) / 10.0 },
-                fatAvg = fatAvg?.let { kotlin.math.round(it * 10) / 10.0 },
+                weightAvg = round1Decimal(weightAvg),
+                weightMin = round1Decimal(weightMin),
+                weightMax = round1Decimal(weightMax),
+                bmiAvg = round1Decimal(bmiAvg),
+                fatAvg = round1Decimal(fatAvg),
                 totalWorkouts = totalWorkouts,
                 totalXp = totalXp,
                 totalWorkoutMinutes = totalWorkoutMinutes,

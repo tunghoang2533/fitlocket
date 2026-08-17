@@ -25,7 +25,10 @@ data class User(
     val workoutCount: Int = 0,       // Tổng số buổi tập đã hoàn thành
     val dailyStepGoal: Int = 10000,  // Mục tiêu bước chân mỗi ngày
     val dailyWaterGoalMl: Int = 2000, // Mục tiêu nước uống mỗi ngày (ml)
-    val dailyCalorieGoal: Int = 2200  // Mục tiêu calo mỗi ngày (kcal)
+    val dailyCalorieGoal: Int = 2200, // Mục tiêu calo mỗi ngày (kcal)
+    val allergies: String? = null,
+    val medicalConditions: String? = null,
+    val dietaryPreferences: String? = null
 )
 
 @Entity(tableName = "weight_metrics")

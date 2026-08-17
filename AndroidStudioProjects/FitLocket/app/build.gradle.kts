@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.ksp)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     id("com.google.gms.google-services")
 }
 
@@ -15,7 +16,7 @@ android {
     defaultConfig {
         applicationId = "com.tunghoang.fitlocket"
         minSdk = 28
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
 
@@ -62,9 +63,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+
 }
 
 // Cấu hình Java 17 cho Kotlin Compiler
@@ -77,10 +76,6 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 dependencies {
     // Các thư viện cơ bản
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.material)
-    implementation(libs.androidx.activity)
-    implementation(libs.androidx.constraintlayout)
 
     // Jetpack Compose & Lifecycle
     implementation(platform(libs.androidx.compose.bom))
@@ -91,12 +86,10 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.lifecycle.livedata.ktx)
-    implementation(libs.androidx.runtime.livedata)
-    
+
     // Thư viện icon mở rộng
     implementation(libs.androidx.material.icons.extended)
-    
+
 
 
     // 1. Room Database
@@ -110,20 +103,43 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
 
-    // 4. Google AI (Gemini)
-    implementation(libs.google.generativeai)
-    
-    // Coil for image loading
+    // Coil for image loading (including animated GIF support)
     implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
+
+    // Lottie & Media3 ExoPlayer
+    implementation(libs.lottie.compose)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.ui)
 
     // Health Connect
     implementation(libs.androidx.health.connect.client)
+
+    // Paging 3
+    implementation(libs.androidx.paging.runtime)
+    implementation(libs.androidx.paging.compose)
+    implementation(libs.androidx.paging.room)
+
+    // Kotlin Serialization
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+
+    // Navigation Compose
+    implementation(libs.androidx.navigation.compose)
+
+    // Window Size Class (tablet/foldable support)
+    implementation(libs.androidx.material3.window)
 
     // Firebase
     implementation(platform("com.google.firebase:firebase-bom:33.1.0"))
     implementation("com.google.firebase:firebase-auth-ktx")
     implementation("com.google.firebase:firebase-firestore-ktx")
     implementation("com.google.firebase:firebase-storage-ktx")
+    // Coroutines support for Firebase Tasks (.await())
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
+
+
+    // Material Design (cần cho XML themes - Theme.Material3.DayNight.NoActionBar)
+    implementation(libs.material)
 
     // Testing
     testImplementation(libs.junit)

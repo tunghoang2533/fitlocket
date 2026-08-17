@@ -1,0 +1,174 @@
+<resources>
+    <string name="app_name">FitLocket</string>
+
+    <!-- Widget -->
+    <string name="widget_description">Quick view of steps, water intake and weight</string>
+    <string name="widget_description_small">Quick view of steps and weight - small size</string>
+    <string name="widget_description_large">Full view of steps, water, weight and calories</string>
+    <string name="widget_description_green">Green theme - steps, water intake and weight</string>
+    <string name="widget_description_purple">Purple theme - steps, water intake and weight</string>
+    <string name="widget_description_orange">Orange theme - steps, water intake and weight</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_diary">Diary</string>
+    <string name="nav_ai_chef">AI Chef</string>
+    <string name="nav_workout">Workout</string>
+    <string name="nav_profile">Profile</string>
+
+    <!-- Common -->
+    <string name="loading">Loading…</string>
+    <string name="retry">Retry</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
+    <string name="confirm">Confirm</string>
+    <string name="back">Back</string>
+    <string name="next">Next</string>
+    <string name="skip">Skip</string>
+    <string name="done">Done</string>
+    <string name="close">Close</string>
+    <string name="refresh">Refresh</string>
+    <string name="search">Search</string>
+    <string name="add">Add</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+
+    <!-- Empty States -->
+    <string name="empty_no_data">No data available</string>
+    <string name="empty_no_weight">No weight measurements yet</string>
+    <string name="empty_no_weight_subtitle">Start weighing to track your health!</string>
+    <string name="empty_no_meals">No meals recorded today</string>
+    <string name="empty_no_meals_subtitle">Add calories or choose a favorite meal!</string>
+    <string name="empty_no_photos">No moments yet</string>
+    <string name="empty_no_photos_subtitle">Take the first photo for your diary!</string>
+    <string name="empty_no_water">No water intake data</string>
+    <string name="empty_no_workout">No workout sessions yet</string>
+    <string name="empty_no_history">No history</string>
+    <string name="empty_action_add">Add now</string>
+    <string name="empty_action_photo">Start taking photos</string>
+    <string name="empty_action_scale">Start weighing</string>
+
+    <!-- Errors -->
+    <string name="error_generic">An error occurred</string>
+    <string name="error_network">Network connection error</string>
+    <string name="error_save">Error saving data</string>
+    <string name="error_delete">Error deleting data</string>
+    <string name="error_load">Error loading data</string>
+    <string name="error_invalid_account">Invalid account</string>
+    <string name="error_user_not_found">Member not found in the system</string>
+    <string name="error_ble_no_account">Please select an account before weighing</string>
+    <string name="error_health_connect_permissions">Health Connect permissions not fully granted</string>
+
+    <!-- Success -->
+    <string name="success_saved">Saved successfully</string>
+    <string name="success_deleted">Deleted successfully</string>
+    <string name="success_health_connect">Connected to Health Connect successfully!</string>
+    <string name="success_weight_saved">Saved metrics to %1$s\'s account (%2$.1f kg)</string>
+
+    <!-- Weight -->
+    <string name="weight_title">Weight</string>
+    <string name="weight_history">Weight History</string>
+    <string name="weight_goal">Weight Goal</string>
+    <string name="weight_confirm_outlier">Unusual Weight Reading</string>
+    <string name="weight_confirm_message">Your weight differs by %1$.1f kg from the last measurement. Are you sure you want to save?</string>
+    <string name="weight_rejected">Measurement cancelled</string>
+    <string name="weight_delete_confirm">Delete measurement: %1$.1f kg?</string>
+
+    <!-- Steps -->
+    <string name="steps_title">Steps</string>
+    <string name="steps_today">Today\'s Steps</string>
+    <string name="steps_goal">Step Goal</string>
+    <string name="steps_calories">%1$d Cal</string>
+    <string name="steps_distance">%1$.2f km</string>
+    <string name="steps_no_data">No activity data yet</string>
+    <string name="steps_connect_hc">Connect Health Connect to track steps</string>
+
+    <!-- Water -->
+    <string name="water_title">Water</string>
+    <string name="water_today">Today\'s Water</string>
+    <string name="water_goal">Water Goal</string>
+    <string name="water_add">Add Water</string>
+
+    <!-- Calorie -->
+    <string name="calorie_title">Calories</string>
+    <string name="calorie_today">Today\'s Calories</string>
+    <string name="calorie_goal">Calorie Goal</string>
+    <string name="calorie_add">Add Calories</string>
+    <string name="calorie_remaining">Remaining</string>
+    <string name="calorie_burned">Burned</string>
+
+    <!-- Workout -->
+    <string name="workout_title">Workout</string>
+    <string name="workout_start">Start Workout</string>
+    <string name="workout_pause">Pause</string>
+    <string name="workout_resume">Resume</string>
+    <string name="workout_skip">Skip</string>
+    <string name="workout_complete">Complete</string>
+    <string name="workout_rest">Rest</string>
+    <string name="workout_set_completed">Set Completed</string>
+
+    <!-- Fasting -->
+    <string name="fasting_title">Intermittent Fasting</string>
+    <string name="fasting_start">Start Fasting</string>
+    <string name="fasting_stop">Stop Fasting</string>
+    <string name="fasting_16_8">16:8</string>
+    <string name="fasting_18_6">18:6</string>
+    <string name="fasting_20_4">20:4</string>
+    <string name="fasting_omad">OMAD</string>
+
+    <!-- Profile -->
+    <string name="profile_title">Profile</string>
+    <string name="profile_edit">Edit Profile</string>
+    <string name="profile_family">Family</string>
+    <string name="profile_add_member">Add Member</string>
+    <string name="profile_delete_account">Delete Account</string>
+    <string name="profile_delete_confirm">Are you sure you want to delete this account?</string>
+    <string name="profile_sign_out">Sign Out</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_theme_system">System Default</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_reminders">Reminders</string>
+    <string name="settings_health_connect">Health Connect</string>
+
+    <!-- Goals -->
+    <string name="goals_title">Goals</string>
+    <string name="goals_step">Step Goal</string>
+    <string name="goals_water">Water Goal</string>
+    <string name="goals_calorie">Calorie Goal</string>
+    <string name="goals_weight">Weight Goal</string>
+
+    <!-- Notifications -->
+    <string name="notif_goal_achieved">Goal Achieved!</string>
+    <string name="notif_steps_achieved">You\'ve walked %1$s steps today — amazing!</string>
+    <string name="notif_water_achieved">You\'ve drunk %1$s of water today — stay hydrated!</string>
+    <string name="notif_weight_achieved">Congratulations! You\'ve reached your weight goal!</string>
+
+    <!-- App Tour -->
+    <string name="tour_skip">Skip Tutorial</string>
+    <string name="tour_next">Next</string>
+    <string name="tour_back">Back</string>
+    <string name="tour_finish">Start Using</string>
+
+    <!-- AI Chat -->
+    <string name="ai_title">AI Chef</string>
+    <string name="ai_placeholder">Type a message…</string>
+    <string name="ai_send">Send</string>
+    <string name="ai_suggestion_meal">Meal Suggestion</string>
+    <string name="ai_suggestion_workout">Workout Suggestion</string>
+    <string name="ai_suggestion_analysis">Health Analysis</string>
+
+    <!-- Report -->
+    <string name="report_title">Monthly Report</string>
+    <string name="report_export">Export Report</string>
+    <string name="report_share">Share</string>
+    <string name="report_generating">Generating report…</string>
+
+    <!-- Exit -->
+    <string name="exit_back_press">Press again to exit</string>
+</resources>

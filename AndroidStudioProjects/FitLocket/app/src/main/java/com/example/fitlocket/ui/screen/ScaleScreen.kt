@@ -11,7 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.livedata.observeAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -55,38 +55,32 @@ import androidx.compose.ui.window.Dialog
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScaleScreen(
-    viewModel: FitViewModel = viewModel()
+    viewModel: FitViewModel = viewModel(),
+    onClose: () -> Unit = {}
 ) {
-    // Read state objects explicitly for derivedStateOf tracking
-    val sScaleData = viewModel.currentScaleData.observeAsState()
-    val sBleStatus = viewModel.bleStatus.observeAsState(BleStatus.IDLE)
-    val sCurrentUser = viewModel.currentUser.observeAsState()
-    val sAllUsers = viewModel.allUsers.observeAsState(emptyList())
-    val sSaveMessage = viewModel.saveMessage.observeAsState()
-    val sPendingConfirm = viewModel.pendingConfirmation.observeAsState()
-    val sWeightMetrics = viewModel.weightMetrics.observeAsState(emptyList())
+    val fitUiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     // Unwrapped vals for direct UI usage
-    val scaleData = sScaleData.value
-    val bleStatus = sBleStatus.value
-    val currentUser = sCurrentUser.value
-    val allUsers = sAllUsers.value
-    val saveMessage = sSaveMessage.value
-    val pendingConfirm = sPendingConfirm.value
-    val weightMetrics = sWeightMetrics.value
+    val scaleData = fitUiState.currentScaleData
+    val bleStatus = fitUiState.bleStatus
+    val currentUser = fitUiState.currentUser
+    val allUsers = fitUiState.allUsers
+    val saveMessage = fitUiState.saveMessage
+    val pendingConfirm = fitUiState.pendingConfirmation
+    val weightMetrics = fitUiState.weightMetrics
 
     // derivedStateOf giúp tránh recomposition không cần thiết:
     // chỉ recompute khi các state thực sự thay đổi giá trị computed
-    val isLocked by remember { derivedStateOf { sScaleData.value?.isStable == true } }
-    val isScanning by remember { derivedStateOf { sBleStatus.value == BleStatus.SCANNING } }
-    val isIdle by remember { derivedStateOf { sBleStatus.value == BleStatus.IDLE } }
-    val hasData by remember { derivedStateOf { sScaleData.value != null && sBleStatus.value == BleStatus.DATA_RECEIVED } }
+    val isLocked by remember { derivedStateOf { scaleData?.isStable == true } }
+    val isScanning by remember { derivedStateOf { bleStatus == BleStatus.SCANNING } }
+    val isIdle by remember { derivedStateOf { bleStatus == BleStatus.IDLE } }
+    val hasData by remember { derivedStateOf { scaleData != null && bleStatus == BleStatus.DATA_RECEIVED } }
     val isIdleWithData by remember {
-        derivedStateOf { isIdle && (sScaleData.value?.weight?.toDouble() ?: 0.0) > 0.0 }
+        derivedStateOf { isIdle && (scaleData?.weight?.toDouble() ?: 0.0) > 0.0 }
     }
     val isLoading by remember { derivedStateOf { isScanning || isIdle } }
     val hasLiveWeight by remember {
-        derivedStateOf { isScanning && (sScaleData.value?.weight?.toDouble() ?: 0.0) > 0.0 }
+        derivedStateOf { isScanning && (scaleData?.weight?.toDouble() ?: 0.0) > 0.0 }
     }
     val showData by remember {
         derivedStateOf { hasData || isLocked || isIdleWithData || hasLiveWeight }
@@ -95,7 +89,7 @@ fun ScaleScreen(
         derivedStateOf { !showData && isLoading }
     }
     val showError by remember {
-        derivedStateOf { sBleStatus.value == BleStatus.ERROR && !showData }
+        derivedStateOf { bleStatus == BleStatus.ERROR && !showData }
     }
 
     // State cho delete confirmation
@@ -154,6 +148,16 @@ fun ScaleScreen(
         }
     }
 
+    // Scanning timeout: hiển thị hướng dẫn sau 15 giây
+    var showTimeoutTip by remember { mutableStateOf(false) }
+    LaunchedEffect(isScanning) {
+        showTimeoutTip = false
+        if (isScanning) {
+            kotlinx.coroutines.delay(15000)
+            showTimeoutTip = true
+        }
+    }
+
     // Animation nhấp nháy chữ chờ
     val infiniteTransition = rememberInfiniteTransition(label = "scanPulse")
     val scanAlpha by infiniteTransition.animateFloat(
@@ -173,6 +177,11 @@ fun ScaleScreen(
 
     val currentData = scaleData
     val currentMessage = saveMessage
+
+    // Last measurement from history
+    val lastMetric = remember(weightMetrics) {
+        weightMetrics.maxByOrNull { it.timestamp }
+    }
 
     Box(
         modifier = Modifier
@@ -222,6 +231,82 @@ fun ScaleScreen(
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.alpha(scanAlpha * 0.7f)
                             )
+
+                            // ── Scanning timeout tip ──
+                            AnimatedVisibility(visible = showTimeoutTip) {
+                                Card(
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = Color(0xFFFFF3E0).copy(alpha = 0.9f)
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("💡", fontSize = 20.sp)
+                                        Spacer(Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                text = "Đảm bảo cân đang bật và ở gần điện thoại",
+                                                color = Color(0xFFE65100),
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "Kiểm tra pin cân, Bluetooth và GPS",
+                                                color = Color(0xFFBF360C).copy(alpha = 0.7f),
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── Last measurement from history ──
+                            lastMetric?.let { metric ->
+                                Spacer(Modifier.height(12.dp))
+                                Card(
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("📊", fontSize = 20.sp)
+                                        Spacer(Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Lần đo gần nhất",
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 11.sp
+                                            )
+                                            Text(
+                                                text = "${String.format("%.2f", metric.weight)} kg",
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                fontSize = 18.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Text(
+                                            text = {
+                                                val sdf = java.text.SimpleDateFormat("dd/MM", java.util.Locale.getDefault())
+                                                sdf.format(java.util.Date(metric.timestamp))
+                                            }(),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            }
+
                             Spacer(modifier = Modifier.height(16.dp))
                             val localUser = currentUser
                             if (localUser != null) {
@@ -385,7 +470,10 @@ fun ScaleScreen(
                                 }
                             } else {
                                 Button(
-                                    onClick = { viewModel.closeScaleResults() },
+                                    onClick = {
+                                        viewModel.closeScaleResults()
+                                        onClose()
+                                    },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.outlineVariant,
                                         contentColor = Color.White
@@ -1191,7 +1279,7 @@ private fun MemberAvatarSmall(user: User, size: Int = 36) {
             )
         } else {
             Text(
-                text = user.name.first().uppercase(),
+                text = (user.name.firstOrNull() ?: 'U').toString().uppercase(),
                 fontSize = (size * 0.45f).sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White
@@ -1264,7 +1352,7 @@ private fun WeightGoalCard(
             val totalDiff = targetW - startW
             val progressDiff = currentW - startW
             val progress = if (totalDiff != 0.0) {
-                (progressDiff / totalDiff).toFloat().coerceIn(0f, 1f)
+                (progressDiff / totalDiff).toFloat().let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0f, 1f) }
             } else 0.5f
 
             val isLosing = targetW < startW // Giảm cân

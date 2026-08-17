@@ -17,6 +17,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -52,17 +54,20 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.fitlocket.ui.viewmodel.WorkoutPlayerState
 import com.example.fitlocket.ui.viewmodel.WorkoutViewModel
 import com.example.fitlocket.ui.viewmodel.FitViewModel
-import androidx.compose.runtime.livedata.observeAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.fitlocket.ui.viewmodel.ParsedExercise
 import com.example.fitlocket.ui.viewmodel.PredefinedDayWorkout
 import com.example.fitlocket.ui.viewmodel.RestDuration
 import com.example.fitlocket.ui.viewmodel.WorkoutPhase
-import com.example.fitlocket.data.model.ExerciseInfo
 import com.example.fitlocket.data.model.ExerciseLibrary
-import com.example.fitlocket.data.model.MuscleGroup
+import com.example.fitlocket.ui.components.VisualGuidanceComponent
+import com.example.fitlocket.ui.utils.GifImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.delay
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,7 +89,8 @@ fun WorkoutScreen(
                 onDone = { viewModel.doneEarly() },
                 onCompleteSet = { viewModel.completeCurrentSet() },
                 onSkipRest = { viewModel.skipRest() },
-                onCloseCelebration = { viewModel.closeCelebration() }
+                onCloseCelebration = { viewModel.closeCelebration() },
+                viewModel = viewModel
             )
         } else if (!uiState.hasCompletedAssessment) {
             WorkoutAssessmentOnboarding(
@@ -103,10 +109,11 @@ fun WorkoutScreen(
         }
 
         // ─── GAME-STYLE TOUR OVERLAY FOR STEP 4 ───
-        val tourVisible by fitViewModel.showAppTour.observeAsState(false)
-        val tourStep by fitViewModel.tourStep.observeAsState(1)
+        val fitUiState by fitViewModel.uiState.collectAsStateWithLifecycle()
+        val tourVisible = fitUiState.showAppTour
+        val tourStep = fitUiState.tourStep
         GameTourOverlay(
-            visible = tourVisible == true && tourStep == 4,
+            visible = tourVisible == true && tourStep == 4 && !uiState.showAssessmentWizard && !uiState.showAssessmentResultDialog,
             stepData = TourStepData(
                 stepNumber = 4,
                 totalSteps = 5,
@@ -117,6 +124,10 @@ fun WorkoutScreen(
                 } else {
                     "AI đã lên lộ trình 4 tuần. Bấm vào bài tập để xem hướng dẫn và bắt đầu luyện tập."
                 },
+                actionLabel = if (!uiState.hasCompletedAssessment) "📝 Khảo sát ngay" else null,
+                action = if (!uiState.hasCompletedAssessment) {
+                    { viewModel.startAssessment() }
+                } else null,
                 spotlightArea = SpotlightArea.CENTER
             ),
             onNext = { fitViewModel.nextTourStep() },
@@ -126,12 +137,20 @@ fun WorkoutScreen(
         )
     }
 
+    // ─── SAMPLE ROADMAP DIALOG ───
+    if (uiState.showSampleRoadmapDialog) {
+        SampleRoadmapDialog(
+            onDismiss = { viewModel.dismissSampleRoadmap() },
+            onStartAssessment = { viewModel.startAssessment() }
+        )
+    }
+
     // ─── FITNESS ASSESSMENT WIZARD ───
     if (uiState.showAssessmentWizard) {
         FitnessAssessmentWizard(
             onDismiss = { viewModel.dismissAssessmentWizard() },
-            onSubmit = { goal, level, conditions, equipment ->
-                viewModel.submitAssessment(goal, level, conditions, equipment)
+            onSubmit = { goal, level, physicalCapacity, conditions, frequency, duration, equipment ->
+                viewModel.submitAssessment(goal, level, physicalCapacity, conditions, frequency, duration, equipment)
             }
         )
     }
@@ -153,8 +172,8 @@ fun WorkoutScreen(
             exercises = uiState.surveyExercises,
             isSubmitting = uiState.isSubmittingSurvey,
             onDismiss = { viewModel.dismissSurvey() },
-            onSubmit = { difficulty, painLocs, increaseSets, other ->
-                viewModel.submitSurvey(difficulty, painLocs, increaseSets, other)
+            onSubmit = { difficulty, painLocs, intensity, changeExs, increaseSets, other ->
+                viewModel.submitSurvey(difficulty, painLocs, intensity, changeExs, increaseSets, other)
             }
         )
     }
@@ -181,6 +200,7 @@ private fun WorkoutMainUI(
         java.time.LocalDate.now().dayOfWeek.value
     }
     var showNotTodayWarning by remember { mutableStateOf(false) }
+    var showRetakeAssessmentWarning by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -215,7 +235,7 @@ private fun WorkoutMainUI(
 
                 // Nút thiết lập lại đánh giá thể chất AI
                 IconButton(
-                    onClick = { viewModel.retakeAssessment() },
+                    onClick = { showRetakeAssessmentWarning = true },
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
@@ -225,27 +245,12 @@ private fun WorkoutMainUI(
                         modifier = Modifier.size(22.dp)
                     )
                 }
-
-                Spacer(Modifier.width(6.dp))
-
-                // Nút kho bài tập
-                IconButton(
-                    onClick = { viewModel.toggleExerciseLibrary() },
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.MenuBook,
-                        contentDescription = "Kho bài tập",
-                        tint = FitLocketTheme.colors.workout,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
             }
 
             Spacer(Modifier.height(8.dp))
             Image(
                 painter = painterResource(id = R.drawable.slogan_banner),
-                contentDescription = null,
+                contentDescription = "Banner khẩu hiệu",
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(130.dp)
@@ -267,7 +272,7 @@ private fun WorkoutMainUI(
                 )
                 Spacer(Modifier.width(10.dp))
                 LinearProgressIndicator(
-                    progress = uiState.weeklyProgress,
+                    progress = { uiState.weeklyProgress },
                     color = FitLocketTheme.colors.workout,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
@@ -358,24 +363,12 @@ private fun WorkoutMainUI(
         }
     }
 
-    // ─── EXERCISE LIBRARY DIALOG ───
-    if (uiState.showExerciseLibrary) {
-        ExerciseLibraryDialog(
-            onDismiss = { viewModel.toggleExerciseLibrary() },
-            onSelectExercise = { exerciseInfo ->
-                // Thêm vào ngày được chọn gần nhất
-                val todayIdx = currentDayOfWeek - 1
-                viewModel.addExerciseFromLibrary(todayIdx, exerciseInfo)
-            }
-        )
-    }
 
     // ─── DIALOG CHI TIẾT BÀI TẬP ───
     selectedDay?.let { day ->
         val dayIndex = uiState.weeklyWorkouts.indexOf(day)
         var isEditing by remember { mutableStateOf(false) }
         var editableExercises by remember(day.exercises) { mutableStateOf(day.exercises) }
-        var showLibraryForEdit by remember { mutableStateOf(false) }
 
         AlertDialog(
             onDismissRequest = { selectedDay = null },
@@ -421,8 +414,7 @@ private fun WorkoutMainUI(
                 } else if (isEditing) {
                     EditExercisesContent(
                         exercises = editableExercises,
-                        onExercisesChange = { editableExercises = it },
-                        onShowLibrary = { showLibraryForEdit = true }
+                        onExercisesChange = { editableExercises = it }
                     )
                 } else {
                     ViewExercisesContent(day = day)
@@ -471,23 +463,6 @@ private fun WorkoutMainUI(
             }
         )
 
-        // Dialog chọn bài từ thư viện (trong chế độ edit)
-        if (showLibraryForEdit) {
-            ExerciseLibraryDialog(
-                onDismiss = { showLibraryForEdit = false },
-                onSelectExercise = { info ->
-                    val newEx = ParsedExercise(
-                        name = info.name, sets = info.defaultSets,
-                        reps = info.defaultReps, durationSeconds = info.defaultDurationSeconds,
-                        restSeconds = info.defaultRestSeconds, emoji = info.emoji,
-                        muscleGroupEmoji = info.muscleGroup.emoji, exerciseId = info.id
-                    )
-                    editableExercises = editableExercises + newEx
-                    showLibraryForEdit = false
-                }
-            )
-        }
-
         // Dialog cảnh báo sai ngày tập
         if (showNotTodayWarning) {
             val todayName = uiState.weeklyWorkouts.getOrNull(currentDayOfWeek - 1)?.dayName ?: "Hôm nay"
@@ -529,6 +504,16 @@ private fun WorkoutMainUI(
             )
         }
     }
+
+    if (showRetakeAssessmentWarning) {
+        RetakeAssessmentWarningDialog(
+            onConfirm = {
+                showRetakeAssessmentWarning = false
+                viewModel.retakeAssessment()
+            },
+            onDismiss = { showRetakeAssessmentWarning = false }
+        )
+    }
 }
 
 // ========================================================================
@@ -556,7 +541,7 @@ private fun ExerciseImageDisplay(
                     .crossfade(true)
                     .listener(onError = { _, _ -> showFallback = true })
                     .build(),
-                contentDescription = null,
+                contentDescription = "Hình ảnh bài tập",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = contentScale
             )
@@ -609,132 +594,12 @@ private fun RestDurationButton(
     }
 }
 
-// ─── EXERCISE LIBRARY DIALOG ───
-
-@Composable
-private fun ExerciseLibraryDialog(
-    onDismiss: () -> Unit,
-    onSelectExercise: (ExerciseInfo) -> Unit
-) {
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedGroup by remember { mutableStateOf<MuscleGroup?>(null) }
-
-    val exercises = remember(selectedGroup, searchQuery) {
-        val currentGroup = selectedGroup
-        val all = if (currentGroup != null) {
-            ExerciseLibrary.getByMuscleGroup(currentGroup)
-        } else {
-            ExerciseLibrary.allExercises
-        }
-        if (searchQuery.isBlank()) all
-        else ExerciseLibrary.search(searchQuery)
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Column {
-                Text("Kho bài tập", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, fontSize = 20.sp)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("🔍 Tìm bài tập...", fontSize = 13.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = FitLocketTheme.colors.workout,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                    )
-                )
-            }
-        },
-        text = {
-            Column {
-                // Filter by muscle group
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(MuscleGroup.values().filter { it != MuscleGroup.WARMUP && it != MuscleGroup.STRETCH }) { group ->
-                        FilterChip(
-                            selected = selectedGroup == group,
-                            onClick = { selectedGroup = if (selectedGroup == group) null else group },
-                            label = { Text("${group.emoji} ${group.displayName}", fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                if (exercises.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text("Không tìm thấy bài tập", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(exercises) { ex ->
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().clickable { onSelectExercise(ex) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    // Ảnh bài tập (hoặc emoji fallback)
-                                    ExerciseImageDisplay(
-                                        imageUrl = ex.imageUrl,
-                                        emoji = ex.emoji,
-                                        modifier = Modifier
-                                            .size(56.dp)
-                                            .clip(RoundedCornerShape(10.dp)),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(ex.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-                                            color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Row {
-                                            Text(ex.difficulty.displayName, color = Color(ex.difficulty.colorLong),
-                                                fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(ex.equipment.displayName, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
-                                            Spacer(Modifier.width(8.dp))
-                                            Text("🔥 ${ex.caloriesPerMinute.toInt()}/ph", color = FitLocketTheme.colors.workout, fontSize = 10.sp)
-                                        }
-                                        if (ex.description.isNotEmpty()) {
-                                            Text(ex.description.take(60) + if (ex.description.length > 60) "..." else "",
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 2)
-                                        }
-                                    }
-                                    Icon(Icons.Default.Add, "Thêm", tint = FitLocketTheme.colors.workout, modifier = Modifier.size(20.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Đóng", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-    )
-}
-
 // ─── EDIT EXERCISES CONTENT ───
 
 @Composable
 private fun EditExercisesContent(
     exercises: List<ParsedExercise>,
-    onExercisesChange: (List<ParsedExercise>) -> Unit,
-    onShowLibrary: () -> Unit
+    onExercisesChange: (List<ParsedExercise>) -> Unit
 ) {
     Column {
         LazyColumn(
@@ -755,7 +620,7 @@ private fun EditExercisesContent(
                             )
                             Spacer(Modifier.weight(1f))
                             IconButton(
-                                onClick = { onExercisesChange(exercises.toMutableList().apply { removeAt(index) }) },
+                                onClick = { onExercisesChange(exercises.toMutableList().apply { if (index in indices) removeAt(index) }) },
                                 modifier = Modifier.size(24.dp)
                             ) {
                                 Icon(Icons.Default.Delete, null, tint = Color.Red, modifier = Modifier.size(16.dp))
@@ -768,7 +633,9 @@ private fun EditExercisesContent(
                             value = ex.name,
                             onValueChange = { newName ->
                                 onExercisesChange(exercises.toMutableList().apply {
-                                    this[index] = this[index].copy(name = newName)
+                                    if (index in indices) {
+                                        this[index] = this[index].copy(name = newName)
+                                    }
                                 })
                             },
                             label = { Text("Tên động tác", fontSize = 10.sp) },
@@ -786,7 +653,9 @@ private fun EditExercisesContent(
                                 onValueChange = { newSets ->
                                     val parsed = newSets.toIntOrNull() ?: 1
                                     onExercisesChange(exercises.toMutableList().apply {
-                                        this[index] = this[index].copy(sets = parsed)
+                                        if (index in indices) {
+                                            this[index] = this[index].copy(sets = parsed)
+                                        }
                                     })
                                 },
                                 label = { Text("Hiệp", fontSize = 10.sp) },
@@ -805,10 +674,12 @@ private fun EditExercisesContent(
                                 onValueChange = { newVal ->
                                     val parsed = newVal.toIntOrNull() ?: 10
                                     onExercisesChange(exercises.toMutableList().apply {
-                                        this[index] = if (isTimed) {
-                                            this[index].copy(durationSeconds = parsed, reps = null)
-                                        } else {
-                                            this[index].copy(reps = parsed, durationSeconds = null)
+                                        if (index in indices) {
+                                            this[index] = if (isTimed) {
+                                                this[index].copy(durationSeconds = parsed, reps = null)
+                                            } else {
+                                                this[index].copy(reps = parsed, durationSeconds = null)
+                                            }
                                         }
                                     })
                                 },
@@ -827,7 +698,9 @@ private fun EditExercisesContent(
                                 onValueChange = { newW ->
                                     val w = newW.toDoubleOrNull()
                                     onExercisesChange(exercises.toMutableList().apply {
-                                        this[index] = this[index].copy(weightKg = w)
+                                        if (index in indices) {
+                                            this[index] = this[index].copy(weightKg = w)
+                                        }
                                     })
                                 },
                                 label = { Text("Kg", fontSize = 10.sp) },
@@ -842,17 +715,19 @@ private fun EditExercisesContent(
                             IconButton(
                                 onClick = {
                                     onExercisesChange(exercises.toMutableList().apply {
-                                        val current = this[index]
-                                        if (current.durationSeconds != null) {
-                                            this[index] = current.copy(reps = 12, durationSeconds = null)
-                                        } else {
-                                            this[index] = current.copy(durationSeconds = 30, reps = null)
+                                        if (index in indices) {
+                                            val current = this[index]
+                                            if (current.durationSeconds != null) {
+                                                this[index] = current.copy(reps = 12, durationSeconds = null)
+                                            } else {
+                                                this[index] = current.copy(durationSeconds = 30, reps = null)
+                                            }
                                         }
                                     })
                                 },
                                 modifier = Modifier.align(Alignment.CenterVertically).size(36.dp)
                             ) {
-                                Text(text = if (isTimed) "⏱️" else "🔢", fontSize = 18.sp)
+                                  Text(text = if (isTimed) "⏱️" else "🔢", fontSize = 18.sp)
                             }
                         }
 
@@ -864,7 +739,9 @@ private fun EditExercisesContent(
                             onValueChange = { newRest ->
                                 val parsed = newRest.toIntOrNull() ?: 60
                                 onExercisesChange(exercises.toMutableList().apply {
-                                    this[index] = this[index].copy(restSeconds = parsed)
+                                    if (index in indices) {
+                                        this[index] = this[index].copy(restSeconds = parsed)
+                                    }
                                 })
                             },
                             label = { Text("Nghỉ (giây)", fontSize = 10.sp) },
@@ -888,12 +765,7 @@ private fun EditExercisesContent(
             }) {
                 Icon(Icons.Default.Add, null, tint = FitLocketTheme.colors.workout)
                 Spacer(Modifier.width(6.dp))
-                Text("Thêm tay", color = FitLocketTheme.colors.workout, fontWeight = FontWeight.Bold)
-            }
-            TextButton(onClick = onShowLibrary) {
-                Icon(Icons.AutoMirrored.Filled.MenuBook, null, tint = FitLocketTheme.colors.workout)
-                Spacer(Modifier.width(6.dp))
-                Text("Thêm từ thư viện", color = FitLocketTheme.colors.workout, fontWeight = FontWeight.Bold)
+                Text("Thêm động tác", color = FitLocketTheme.colors.workout, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -968,7 +840,7 @@ private fun MiniExerciseCard(ex: ParsedExercise, color: Color) {
                             .crossfade(true)
                             .listener(onError = { _, _ -> showImgFallback = true })
                             .build(),
-                        contentDescription = null,
+                        contentDescription = "Hình ảnh bài tập",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
                     )
@@ -1009,8 +881,25 @@ private fun WorkoutPlayer(
     onDone: () -> Unit,
     onCompleteSet: () -> Unit,
     onSkipRest: () -> Unit,
-    onCloseCelebration: () -> Unit
+    onCloseCelebration: () -> Unit,
+    viewModel: WorkoutViewModel = viewModel()
 ) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> viewModel.onLifecyclePause()
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> viewModel.onLifecycleResume()
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            com.example.fitlocket.util.WorkoutSoundManager.stop()
+        }
+    }
+
     when (playerData.playerState) {
         WorkoutPlayerState.COMPLETED -> CelebrationScreen(
             xpEarned = playerData.xpEarned,
@@ -1117,6 +1006,7 @@ private fun WorkoutPlayingUI(
                 Spacer(Modifier.height(16.dp))
 
                 if (isResting) {
+                    val nextEx = playerData.exercises.getOrNull(playerData.currentExerciseIndex + 1)
                     RestContent(
                         remainingSeconds = playerData.timerSeconds,
                         nextExerciseName = playerData.nextExerciseName,
@@ -1126,6 +1016,7 @@ private fun WorkoutPlayingUI(
                             "Hiệp ${playerData.currentSet}/${ex?.sets ?: 0}"
                         },
                         imageRes = randomRestImage,
+                        nextExercise = nextEx,
                         onSkipRest = onSkipRest
                     )
                 } else {
@@ -1133,6 +1024,11 @@ private fun WorkoutPlayingUI(
                     PlayingContent(
                         exerciseName = ex?.name ?: "...",
                         exerciseEmoji = ex?.emoji ?: "💪",
+                        muscleGroupEmoji = ex?.muscleGroupEmoji,
+                        videoUrl = ex?.videoUrl,
+                        lottieUrl = ex?.lottieUrl,
+                        lottieResId = ex?.lottieResId,
+                        imageUrl = ex?.imageUrl,
                         currentSet = playerData.currentSet,
                         totalSets = ex?.sets ?: 3,
                         reps = ex?.reps,
@@ -1169,13 +1065,17 @@ private fun WorkoutPlayingUI(
         }
     }
 }
-
 // ─── PLAYING CONTENT ───
 
 @Composable
 private fun PlayingContent(
     exerciseName: String,
     exerciseEmoji: String,
+    muscleGroupEmoji: String? = null,
+    videoUrl: String? = null,
+    lottieUrl: String? = null,
+    lottieResId: Int? = null,
+    imageUrl: String? = null,
     currentSet: Int,
     totalSets: Int,
     reps: Int?,
@@ -1185,6 +1085,7 @@ private fun PlayingContent(
     isPaused: Boolean,
     onCompleteSet: () -> Unit
 ) {
+    val context = LocalContext.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = "Hiệp $currentSet/$totalSets",
@@ -1192,25 +1093,43 @@ private fun PlayingContent(
         )
         Spacer(Modifier.height(4.dp))
 
-        // Exercise image (rounded, small)
-        var showExImgFallback by remember { mutableStateOf(false) }
-        val exImageUrl = remember(exerciseName) {
-            ExerciseLibrary.imageUrlByName(exerciseName)
-        }
-        if (exImageUrl != null && !showExImgFallback) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(exImageUrl)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = null,
-                modifier = Modifier.size(100.dp).clip(RoundedCornerShape(16.dp)),
-                contentScale = ContentScale.Crop,
-                onError = { showExImgFallback = true }
+        // ─── Visual Guidance Component ───
+        VisualGuidanceComponent(
+            exerciseName = exerciseName,
+            exerciseEmoji = exerciseEmoji,
+            muscleGroupEmoji = muscleGroupEmoji,
+            videoUrl = videoUrl,
+            lottieUrl = lottieUrl,
+            lottieResId = lottieResId,
+            imageUrl = imageUrl,
+            isPaused = isPaused
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        // Nút xem hướng dẫn trên YouTube
+        TextButton(
+            onClick = {
+                val query = "hướng dẫn tập ${exerciseName.substringBefore(" (").trim()}"
+                val intent = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://www.youtube.com/results?search_query=" + android.net.Uri.encode(query))
+                )
+                context.startActivity(intent)
+            },
+            colors = ButtonDefaults.textButtonColors(contentColor = Color.White.copy(alpha = 0.8f)),
+            modifier = Modifier.height(36.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.PlayArrow,
+                contentDescription = "Xem video",
+                tint = Color(0xFFFF0000), // YouTube Red
+                modifier = Modifier.size(20.dp)
             )
-        } else {
-            Text(exerciseEmoji, fontSize = 40.sp)
+            Spacer(Modifier.width(6.dp))
+            Text("Xem hướng dẫn Video", fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
+
         Spacer(Modifier.height(8.dp))
 
         // Exercise name
@@ -1232,7 +1151,6 @@ private fun PlayingContent(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // Weight display
         if (weightKg != null) {
             Text(
                 text = "🏋️ ${weightKg}kg",
@@ -1271,6 +1189,13 @@ private fun PlayingContent(
     }
 }
 
+private fun formatMmSs(seconds: Int): String {
+    val totalSec = seconds.coerceAtLeast(0)
+    val mins = totalSec / 60
+    val secs = totalSec % 60
+    return String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
+}
+
 // ─── CIRCULAR TIMER ───
 
 @Composable
@@ -1280,24 +1205,63 @@ private fun CircularTimer(
     isPaused: Boolean = false,
     color: Color = FitLocketTheme.colors.workout
 ) {
-    val fraction = if (totalSeconds > 0) seconds.toFloat() / totalSeconds else 0f
-    val displayTime = if (seconds < 10) "0$seconds" else "$seconds"
+    val safeTotal = if (totalSeconds > 0) totalSeconds else 30
+    val targetFraction = (seconds.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = tween(durationMillis = 300, easing = LinearEasing),
+        label = "timerProgress"
+    )
+
+    val isWarning = seconds in 1..5 && !isPaused
+
+    val pulseScale by if (isWarning) {
+        rememberInfiniteTransition(label = "warningPulse").animateFloat(
+            initialValue = 1f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(300, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulseScale"
+        )
+    } else {
+        remember { mutableStateOf(1f) }
+    }
+
+    val activeColor by animateColorAsState(
+        targetValue = if (isWarning) Color(0xFFFF3D00) else color,
+        animationSpec = tween(300),
+        label = "timerColor"
+    )
+
+    val timerText = formatMmSs(seconds)
 
     Box(
-        modifier = Modifier.size(180.dp),
+        modifier = Modifier
+            .size(180.dp)
+            .graphicsLayer(scaleX = pulseScale, scaleY = pulseScale),
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            drawCircle(color = Color(0xFF333333), radius = size.minDimension / 2,
-                center = Offset(size.width / 2, size.height / 2))
+            drawCircle(
+                color = Color(0xFF262626),
+                radius = size.minDimension / 2 - 4f,
+                center = Offset(size.width / 2, size.height / 2),
+                style = Stroke(width = 10f)
+            )
         }
-        Canvas(Modifier.fillMaxSize().padding(8.dp)) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .padding(8.dp)
+        ) {
             drawArc(
-                color = color,
+                color = activeColor,
                 startAngle = -90f,
-                sweepAngle = 360f * fraction,
+                sweepAngle = 360f * animatedFraction,
                 useCenter = false,
-                style = Stroke(width = 10f, cap = StrokeCap.Round),
+                style = Stroke(width = 12f, cap = StrokeCap.Round),
                 topLeft = Offset(4f, 4f),
                 size = Size(size.width - 8f, size.height - 8f)
             )
@@ -1305,13 +1269,25 @@ private fun CircularTimer(
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = if (isPaused) "||" else displayTime,
-                fontSize = if (isPaused) 36.sp else 52.sp,
-                fontWeight = if (isPaused) FontWeight.Bold else FontWeight.Black,
-                color = if (isPaused) MaterialTheme.colorScheme.onSurfaceVariant else Color.White
+                text = if (isPaused) "||" else timerText,
+                fontSize = if (isPaused) 36.sp else 44.sp,
+                fontWeight = FontWeight.Black,
+                color = if (isPaused) MaterialTheme.colorScheme.onSurfaceVariant else if (isWarning) Color(0xFFFF3D00) else Color.White
             )
-            if (!isPaused) {
-                Text(text = "giây", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f), fontSize = 14.sp)
+            if (isPaused) {
+                Text(
+                    text = "TẠM DỪNG ($timerText)",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            } else {
+                Text(
+                    text = if (isWarning) "⚠️ SẮP HẾT GIỜ" else "thời gian",
+                    color = if (isWarning) Color(0xFFFF5722) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    fontSize = 13.sp,
+                    fontWeight = if (isWarning) FontWeight.Bold else FontWeight.Normal
+                )
             }
         }
     }
@@ -1325,6 +1301,7 @@ private fun RestContent(
     nextExerciseName: String,
     nextSet: String,
     imageRes: Int,
+    nextExercise: ParsedExercise? = null,
     onSkipRest: () -> Unit
 ) {
     val pulseAlpha = rememberInfiniteTransition(label = "restPulse").animateFloat(
@@ -1333,6 +1310,39 @@ private fun RestContent(
             animation = tween(800, easing = LinearEasing), repeatMode = RepeatMode.Reverse
         ), label = "restAlpha"
     )
+
+    val totalRestSec = nextExercise?.restSeconds ?: 60
+    val safeTotal = maxOf(remainingSeconds, totalRestSec)
+    val targetFraction = if (safeTotal > 0) (remainingSeconds.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f) else 0f
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = tween(durationMillis = 300, easing = LinearEasing),
+        label = "restProgress"
+    )
+
+    val isWarning = remainingSeconds in 1..5
+
+    val warningPulseScale by if (isWarning) {
+        rememberInfiniteTransition(label = "restWarningPulse").animateFloat(
+            initialValue = 1f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(300, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "restPulseScale"
+        )
+    } else {
+        remember { mutableStateOf(1f) }
+    }
+
+    val activeColor by animateColorAsState(
+        targetValue = if (isWarning) Color(0xFFFF3D00) else Color.White,
+        animationSpec = tween(300),
+        label = "restColor"
+    )
+
+    val formattedRestText = formatMmSs(remainingSeconds)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1348,22 +1358,38 @@ private fun RestContent(
         )
         Spacer(Modifier.height(12.dp))
 
-        Box(modifier = Modifier.size(130.dp), contentAlignment = Alignment.Center) {
-            val fraction = (remainingSeconds.toFloat() / 60f).coerceIn(0f, 1f)
+        Box(
+            modifier = Modifier
+                .size(140.dp)
+                .graphicsLayer(scaleX = warningPulseScale, scaleY = warningPulseScale),
+            contentAlignment = Alignment.Center
+        ) {
             Canvas(Modifier.fillMaxSize().padding(6.dp)) {
-                drawArc(color = Color.White.copy(alpha = 0.25f),
+                drawArc(
+                    color = Color.White.copy(alpha = 0.2f),
                     startAngle = -90f, sweepAngle = 360f, useCenter = false,
                     style = Stroke(8f, cap = StrokeCap.Round),
-                    topLeft = Offset(3f, 3f), size = Size(size.width - 6f, size.height - 6f))
-                drawArc(color = Color.White,
-                    startAngle = -90f, sweepAngle = 360f * fraction, useCenter = false,
-                    style = Stroke(8f, cap = StrokeCap.Round),
-                    topLeft = Offset(3f, 3f), size = Size(size.width - 6f, size.height - 6f))
+                    topLeft = Offset(3f, 3f), size = Size(size.width - 6f, size.height - 6f)
+                )
+                drawArc(
+                    color = activeColor,
+                    startAngle = -90f, sweepAngle = 360f * animatedFraction, useCenter = false,
+                    style = Stroke(10f, cap = StrokeCap.Round),
+                    topLeft = Offset(3f, 3f), size = Size(size.width - 6f, size.height - 6f)
+                )
             }
-            Text(
-                text = if (remainingSeconds < 10) "0$remainingSeconds" else "$remainingSeconds",
-                fontSize = 42.sp, fontWeight = FontWeight.Black, color = Color.White
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = formattedRestText,
+                    fontSize = 38.sp, fontWeight = FontWeight.Black, color = activeColor
+                )
+                if (isWarning) {
+                    Text(
+                        text = "Chuẩn bị!",
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF3D00)
+                    )
+                }
+            }
         }
 
         Spacer(Modifier.height(8.dp))
@@ -1375,6 +1401,21 @@ private fun RestContent(
             modifier = Modifier.padding(horizontal = 16.dp)
         )
         Text(text = nextSet, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+
+        if (nextExercise != null) {
+            Spacer(Modifier.height(8.dp))
+            VisualGuidanceComponent(
+                exerciseName = nextExercise.name,
+                exerciseEmoji = nextExercise.emoji,
+                muscleGroupEmoji = nextExercise.muscleGroupEmoji,
+                videoUrl = nextExercise.videoUrl,
+                lottieUrl = nextExercise.lottieUrl,
+                lottieResId = nextExercise.lottieResId,
+                imageUrl = nextExercise.imageUrl,
+                isPaused = false,
+                modifier = Modifier.size(120.dp)
+            )
+        }
 
         Spacer(Modifier.height(10.dp))
         OutlinedButton(
@@ -1477,101 +1518,222 @@ private fun CelebrationScreen(
     durationSeconds: Int,
     onClose: () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "celebration")
-    val particles = (0..11).map { index ->
+    var isVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        isVisible = true
+    }
+
+    val springTrophyScale by animateFloatAsState(
+        targetValue = if (isVisible) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "trophySpringScale"
+    )
+
+    val animatedXp by animateIntAsState(
+        targetValue = if (isVisible) xpEarned else 0,
+        animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+        label = "animatedXpCounter"
+    )
+
+    val infiniteTransition = rememberInfiniteTransition(label = "celebrationParticles")
+
+    val particleDataList = remember {
+        (0..15).map { index ->
+            val angle = (index * (360f / 16f)) * (Math.PI.toFloat() / 180f)
+            val radius = 90f + (index % 4) * 35f
+            val icon = when (index % 6) {
+                0 -> "🏆"
+                1 -> "🌟"
+                2 -> "✨"
+                3 -> "⭐"
+                4 -> "💪"
+                else -> "🎉"
+            }
+            val color = listOf(
+                Color(0xFFFF6D00),
+                Color(0xFFFFD700),
+                Color(0xFF00E676),
+                Color(0xFF0288D1),
+                Color(0xFFE91E63),
+                Color(0xFFFF9800)
+            )[index % 6]
+            Triple(icon, color, Pair(angle, radius))
+        }
+    }
+
+    val particleAnimProgress = particleDataList.mapIndexed { index, _ ->
         infiniteTransition.animateFloat(
-            initialValue = 0f, targetValue = 1f,
+            initialValue = 0f,
+            targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(800 + index * 100, delayMillis = index * 150, easing = FastOutSlowInEasing),
+                animation = tween(1200 + (index % 5) * 200, delayMillis = index * 80, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
-            ), label = "particle$index"
+            ),
+            label = "particleProgress$index"
         )
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF1A0033), Color(0xFF0D0D0D))))
-            .statusBarsPadding().navigationBarsPadding(),
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF140026), Color(0xFF0A0A10), Color(0xFF000000))
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
-        particles.forEachIndexed { index, alpha ->
-            val xOffset = 80.dp * (index % 4 - 1.5f)
-            val yOffset = 120.dp * (index / 4 - 1f)
-            val colors = listOf(FitLocketTheme.colors.workout, Color(0xFF00E676), Color(0xFF0288D1),
-                Color(0xFFE91E63), Color(0xFFFFEB3B))
+        particleDataList.forEachIndexed { index, triple ->
+            val icon = triple.first
+            val particleColor = triple.second
+            val angle = triple.third.first
+            val baseRadius = triple.third.second
+
+            val animVal = particleAnimProgress[index].value
+            val currentRadius = baseRadius * (0.6f + 0.4f * animVal)
+            val xOffset = (currentRadius * kotlin.math.cos(angle)).dp
+            val yOffset = (currentRadius * kotlin.math.sin(angle) - (animVal * 30f)).dp
+
             Text(
-                text = when (index % 5) { 0 -> "✦" 1 -> "🌟" 2 -> "✨" 3 -> "⭐" else -> "💪" },
-                fontSize = (18 + index * 2).sp,
-                color = colors[index % colors.size].copy(alpha = alpha.value * 0.6f),
-                modifier = Modifier.offset(x = xOffset, y = yOffset)
+                text = icon,
+                fontSize = (20 + (index % 4) * 4).sp,
+                color = particleColor.copy(alpha = (0.4f + 0.6f * animVal)),
+                modifier = Modifier
+                    .offset(x = xOffset, y = yOffset)
+                    .graphicsLayer(
+                        rotationZ = animVal * 360f,
+                        scaleX = 0.8f + 0.4f * animVal,
+                        scaleY = 0.8f + 0.4f * animVal
+                    )
             )
         }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(32.dp)
+        AnimatedVisibility(
+            visible = isVisible,
+            enter = fadeIn(animationSpec = tween(600)) + scaleIn(initialScale = 0.8f, animationSpec = spring()),
+            exit = fadeOut(animationSpec = tween(300))
         ) {
-            val scale by animateFloatAsState(
-                targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.3f, stiffness = 100f),
-                label = "popIn"
-            )
-            val firstRender = remember { mutableStateOf(true) }
-            LaunchedEffect(Unit) { firstRender.value = false }
-            val currentScale = if (firstRender.value) 0f else scale
-
-            Box(
-                modifier = Modifier.size(100.dp)
-                    .graphicsLayer(scaleX = currentScale, scaleY = currentScale)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(FitLocketTheme.colors.workout, Color(0xFFE65100)))),
-                contentAlignment = Alignment.Center
-            ) { Text("🎉", fontSize = 48.sp) }
-
-            Spacer(Modifier.height(24.dp))
-            Text("🎉 HOÀN THÀNH! 🎉", color = FitLocketTheme.colors.workout, fontSize = 28.sp, fontWeight = FontWeight.Black)
-            Spacer(Modifier.height(16.dp))
-
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1A)),
-                shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(0.85f)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp)
             ) {
-                Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        StatItem("⭐", "Hiệp đã tập", "$completedSets/$totalSets")
-                        StatItem("⏱️", "Thời gian", "${durationSeconds / 60}:${String.format("%02d", durationSeconds % 60)}")
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    HorizontalDivider(color = Color(0xFF333333))
-                    Spacer(Modifier.height(16.dp))
-                    Box(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                            .background(Brush.horizontalGradient(
-                                listOf(FitLocketTheme.colors.workout.copy(alpha = 0.2f), Color(0xFFE65100).copy(alpha = 0.2f))
-                            )).padding(16.dp),
-                        contentAlignment = Alignment.Center
+                Box(
+                    modifier = Modifier
+                        .size(110.dp)
+                        .graphicsLayer(scaleX = springTrophyScale, scaleY = springTrophyScale)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFFFFD700), Color(0xFFFF6D00), FitLocketTheme.colors.workout)
+                            )
+                        )
+                        .border(3.dp, Color(0xFFFFF59D), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("🏆", fontSize = 54.sp)
+                }
+
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    text = "🎉 HOÀN THÀNH XUẤT SẮC! 🎉",
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Black,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Bạn vừa hoàn thành buổi tập hôm nay",
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 14.sp
+                )
+                Spacer(Modifier.height(20.dp))
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1C1C24)),
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.5.dp, Brush.horizontalGradient(listOf(FitLocketTheme.colors.workout, Color(0xFFFFD700)))),
+                    modifier = Modifier.fillMaxWidth(0.9f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Star, null, tint = FitLocketTheme.colors.workout, modifier = Modifier.size(28.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text("+$xpEarned XP", color = FitLocketTheme.colors.workout, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            StatItem("⭐", "Hiệp đã tập", "$completedSets/$totalSets")
+                            StatItem(
+                                "⏱️",
+                                "Thời gian",
+                                formatMmSs(durationSeconds)
+                            )
                         }
+                        Spacer(Modifier.height(16.dp))
+                        HorizontalDivider(color = Color(0xFF2C2C36))
+                        Spacer(Modifier.height(16.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            FitLocketTheme.colors.workout.copy(alpha = 0.25f),
+                                            Color(0xFFFFD700).copy(alpha = 0.25f)
+                                        )
+                                    )
+                                )
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = "Kinh nghiệm",
+                                    tint = Color(0xFFFFD700),
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "+$animatedXp XP",
+                                    color = Color(0xFFFFD700),
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Tiếp tục duy trì tập luyện mỗi ngày bạn nhé! 💪",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text("Tiếp tục duy trì tập luyện mỗi ngày bạn nhé! 💪",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center)
+                }
+
+                Spacer(Modifier.height(28.dp))
+                Button(
+                    onClick = onClose,
+                    colors = ButtonDefaults.buttonColors(containerColor = FitLocketTheme.colors.workout, contentColor = Color.White),
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth(0.85f)
+                        .height(52.dp)
+                ) {
+                    Text("Tiếp tục", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
-
-            Spacer(Modifier.height(24.dp))
-            Button(
-                onClick = onClose,
-                colors = ButtonDefaults.buttonColors(containerColor = FitLocketTheme.colors.workout, contentColor = Color.White),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.height(52.dp).widthIn(min = 220.dp)
-            ) { Text("Trở về", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
-            Spacer(Modifier.height(32.dp))
         }
     }
 }
@@ -1596,7 +1758,14 @@ private fun PostWorkoutSurveyDialog(
     exercises: List<ParsedExercise>,
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (difficulty: String, painLocations: List<String>, increaseSetsExercises: List<String>, otherFeedback: String) -> Unit
+    onSubmit: (
+        difficulty: String,
+        painLocations: List<String>,
+        intensityAdjustment: String,
+        exercisesToChange: List<String>,
+        increaseSetsExercises: List<String>,
+        otherFeedback: String
+    ) -> Unit
 ) {
     val dayNames = listOf("Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật")
     val dayName = dayNames.getOrElse(dayIndex) { "Hôm nay" }
@@ -1604,6 +1773,15 @@ private fun PostWorkoutSurveyDialog(
     var selectedDifficulty by remember { mutableStateOf("") }
     val painOptions = listOf("Khớp gối", "Lưng", "Vai/Cổ", "Cổ tay/Khuỷu tay", "Không đau nhức")
     var selectedPain by remember { mutableStateOf(setOf<String>()) }
+    
+    val intensityOptions = listOf(
+        "Giữ nguyên cường độ (Vừa sức)",
+        "Giảm cường độ (Giảm hiệp/giây)",
+        "Tăng cường độ (Tăng hiệp/giây)"
+    )
+    var selectedIntensity by remember { mutableStateOf("Giữ nguyên cường độ (Vừa sức)") }
+    
+    var exercisesToChange by remember { mutableStateOf(setOf<String>()) }
     var increaseSetsExercises by remember { mutableStateOf(setOf<String>()) }
     var otherFeedback by remember { mutableStateOf("") }
 
@@ -1711,10 +1889,89 @@ private fun PostWorkoutSurveyDialog(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Spacer(Modifier.height(12.dp))
 
-                    // ─── 3. Tăng hiệp ───
+                    // ─── 3. Điều chỉnh cường độ ───
+                    Text(
+                        text = "⚡ Bạn muốn điều chỉnh cường độ thế nào?",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    intensityOptions.forEach { option ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedIntensity = option }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            RadioButton(
+                                selected = selectedIntensity == option,
+                                onClick = { selectedIntensity = option },
+                                colors = RadioButtonDefaults.colors(selectedColor = FitLocketTheme.colors.workout)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(option, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(12.dp))
+
+                    // ─── 4. Thay đổi bài tập ───
                     if (exercises.isNotEmpty()) {
                         Text(
-                            text = "📈 Bài tập muốn tăng thêm hiệp",
+                            text = "🔄 Bài tập bạn muốn THAY THẾ (đổi bài khác)?",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "(Chọn bài bạn thấy không thích, quá mệt hoặc muốn đổi)",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        exercises.forEach { ex ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val newSet = exercisesToChange.toMutableSet()
+                                        if (newSet.contains(ex.name)) newSet.remove(ex.name) else newSet.add(ex.name)
+                                        exercisesToChange = newSet
+                                    }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Checkbox(
+                                    checked = exercisesToChange.contains(ex.name),
+                                    onCheckedChange = {
+                                        val newSet = exercisesToChange.toMutableSet()
+                                        if (newSet.contains(ex.name)) newSet.remove(ex.name) else newSet.add(ex.name)
+                                        exercisesToChange = newSet
+                                    },
+                                    colors = CheckboxDefaults.colors(checkedColor = FitLocketTheme.colors.workout)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "${ex.emoji} ${ex.name}",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(Modifier.height(12.dp))
+                    }
+
+                    // ─── 5. Tăng hiệp ───
+                    if (exercises.isNotEmpty()) {
+                        Text(
+                            text = "📈 Bài tập muốn TĂNG THÊM hiệp",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurface
@@ -1759,7 +2016,7 @@ private fun PostWorkoutSurveyDialog(
                         Spacer(Modifier.height(12.dp))
                     }
 
-                    // ─── 4. Ý kiến khác ───
+                    // ─── 6. Ý kiến khác ───
                     Text(
                         text = "💬 Ý kiến đóng góp khác",
                         fontWeight = FontWeight.SemiBold,
@@ -1787,6 +2044,8 @@ private fun PostWorkoutSurveyDialog(
                         onSubmit(
                             selectedDifficulty,
                             selectedPain.toList(),
+                            selectedIntensity,
+                            exercisesToChange.toList(),
                             increaseSetsExercises.toList(),
                             otherFeedback
                         )
@@ -1804,6 +2063,50 @@ private fun PostWorkoutSurveyDialog(
                 TextButton(onClick = onDismiss) {
                     Text("Bỏ qua", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+        }
+    )
+}
+
+// ========================================================================
+//  RETAKE ASSESSMENT WARNING DIALOG
+// ========================================================================
+
+@Composable
+private fun RetakeAssessmentWarningDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Text(
+                text = "⚠️ Xác nhận làm lại khảo sát",
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        text = {
+            Text(
+                text = "Nếu làm lại khảo sát, toàn bộ lộ trình và bài tập hiện tại của bạn sẽ bị mất và được thay thế bằng lộ trình mới từ AI. Bạn có chắc chắn muốn tiếp tục?",
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = FitLocketTheme.colors.workout),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Đồng ý", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Hủy", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     )
@@ -1914,6 +2217,101 @@ private fun PostWorkoutSurveyResultDialog(
 // ─── ĐÁNH GIÁ THỂ CHẤT BAN ĐẦU ───
 
 @Composable
+private fun StepIndicatorHeader(currentStep: Int) {
+    val steps = listOf(
+        Pair(Icons.Default.Person, "Mục tiêu"),
+        Pair(Icons.Default.Favorite, "Sức khỏe"),
+        Pair(Icons.AutoMirrored.Filled.List, "Lịch tập"),
+        Pair(Icons.Default.Build, "Dụng cụ")
+    )
+    
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        // Line behind the circles
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth(0.7f)
+                .height(2.dp)
+        ) {
+            drawLine(
+                color = Color.LightGray.copy(alpha = 0.5f),
+                start = Offset(0f, size.height / 2),
+                end = Offset(size.width, size.height / 2),
+                strokeWidth = 2.dp.toPx()
+            )
+        }
+        
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            steps.forEachIndexed { index, pair ->
+                val stepNum = index + 1
+                val isActive = stepNum == currentStep
+                val isCompleted = stepNum < currentStep && currentStep > 0
+                
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.width(70.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    isActive -> FitLocketTheme.colors.workout
+                                    isCompleted -> Color(0xFF0288D1)
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                }
+                            )
+                            .border(
+                                width = 2.dp,
+                                color = when {
+                                    isActive -> FitLocketTheme.colors.workout
+                                    isCompleted -> Color(0xFF0288D1)
+                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                },
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isCompleted) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Hoàn thành",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = pair.first,
+                                contentDescription = "Bước",
+                                tint = if (isActive) Color.White else Color.Gray.copy(alpha = 0.8f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = pair.second,
+                        fontSize = 11.sp,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isActive) FitLocketTheme.colors.workout else Color.Gray.copy(alpha = 0.8f),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun WorkoutAssessmentOnboarding(
     uiState: com.example.fitlocket.ui.viewmodel.WorkoutUiState,
     viewModel: WorkoutViewModel,
@@ -1924,87 +2322,160 @@ private fun WorkoutAssessmentOnboarding(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .padding(24.dp)
+            .padding(horizontal = 24.dp, vertical = 16.dp)
             .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // A gorgeous visual card using a premium gradient
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(240.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            FitLocketTheme.colors.workout.copy(alpha = 0.8f),
-                            FitLocketTheme.colors.workout
-                        )
-                    )
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(20.dp)
-            ) {
-                Text(
-                    text = "🏋️‍♂️🤖💪",
-                    fontSize = 64.sp,
-                    modifier = Modifier.graphicsLayer {
-                        rotationZ = -5f
-                    }
-                )
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = "Lịch tập cá nhân hóa AI",
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Được tối ưu theo cân nặng, mục tiêu và hạn chế sức khỏe của bạn",
-                    color = Color.White.copy(alpha = 0.8f),
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
+        // Step Header at the top
+        StepIndicatorHeader(currentStep = 0)
 
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(24.dp))
 
+        // Title and Subtitle
         Text(
-            text = "Chào mừng bạn đến với FitLocket Workout!",
-            color = MaterialTheme.colorScheme.onSurface,
-            fontSize = 18.sp,
+            text = "Thiết kế lộ trình tập hoàn hảo",
+            fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center
         )
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
 
         Text(
-            text = "Để thiết lập lịch tập luyện 4 tuần phù hợp nhất, vui lòng hoàn thành 4 câu hỏi trắc nghiệm nhanh về thể trạng và sức khỏe của bạn. AI FitBot sẽ phân tích và lập kế hoạch tập luyện tối ưu nhất cho bạn.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            text = "Trả lời 4 câu hỏi nhanh để nhận lịch tập cá nhân hóa từ AI tối ưu theo mục tiêu của bạn.",
             fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             lineHeight = 20.sp,
             modifier = Modifier.padding(horizontal = 8.dp)
         )
 
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(28.dp))
 
-        Button(
-            onClick = { viewModel.startAssessment() },
-            colors = ButtonDefaults.buttonColors(containerColor = FitLocketTheme.colors.workout),
-            shape = RoundedCornerShape(16.dp),
+        // Sample Preview Card (MuscleWiki style)
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .shadow(8.dp, RoundedCornerShape(16.dp), spotColor = FitLocketTheme.colors.workout)
+                .padding(horizontal = 4.dp)
+                .clickable { viewModel.showSampleRoadmap() },
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                // Preview Tag
+                Box(
+                    modifier = Modifier
+                        .background(
+                            color = Color(0xFF1E293B),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Xem trước lộ trình mẫu",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Left side: glowing robot PT emoji Box
+                    Box(
+                        modifier = Modifier
+                            .size(100.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        FitLocketTheme.colors.workout.copy(alpha = 0.15f),
+                                        FitLocketTheme.colors.workout.copy(alpha = 0.05f)
+                                    )
+                                )
+                            )
+                            .border(1.5.dp, FitLocketTheme.colors.workout.copy(alpha = 0.3f), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(text = "🤖", fontSize = 36.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "FitBot PT",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = FitLocketTheme.colors.workout
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.width(16.dp))
+
+                    // Right side: Sample exercise list
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "NGÀY 1 - TOÀN THÂN",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = FitLocketTheme.colors.workout
+                        )
+
+                        val sampleExercises = listOf(
+                            Pair("Đẩy ngực nằm (Bench Press)", "3 x 8-12"),
+                            Pair("Kéo lưng tạ đòn (Barbell Row)", "3 x 8-12"),
+                            Pair("Gánh đùi (Squat)", "3 x 8-12"),
+                            Pair("Đẩy vai tạ đơn (Shoulder Press)", "3 x 10-12"),
+                            Pair("Cuốn tạ tay trước (Bicep Curl)", "2 x 12-15")
+                        )
+
+                        sampleExercises.forEach { (name, format) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = name,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = format,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(36.dp))
+
+        // Get Started Button
+        Button(
+            onClick = { viewModel.startAssessment() },
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0288D1)),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .shadow(6.dp, RoundedCornerShape(14.dp), spotColor = Color(0xFF0288D1))
                 .onGloballyPositioned { coordinates ->
                     onButtonPositioned(coordinates.boundsInRoot())
                 }
@@ -2014,17 +2485,192 @@ private fun WorkoutAssessmentOnboarding(
                 horizontalArrangement = Arrangement.Center
             ) {
                 Text(
-                    text = "BẮT ĐẦU ĐÁNH GIÁ NGAY",
-                    fontSize = 15.sp,
+                    text = "Bắt đầu ngay",
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Text(
+            text = "Mất chưa đầy 30 giây",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+        )
+    }
+}
+
+@Composable
+private fun ProgressChip(text: String) {
+    Surface(
+        color = Color(0xFFE3F2FD),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, Color(0xFF81D4FA))
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "Hoàn thành",
+                    tint = Color(0xFF0288D1),
+                    modifier = Modifier.size(12.dp)
+                )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = text,
+                fontSize = 11.sp,
+                color = Color(0xFF01579B),
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProgressChipsRow(
+    selectedGoal: String,
+    selectedLevel: String,
+    selectedConditions: List<String>,
+    selectedFrequency: String,
+    selectedDuration: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (selectedGoal.isNotEmpty()) {
+            val shortGoal = when {
+                selectedGoal.contains("Giảm cân") -> "🔥 Giảm cân"
+                selectedGoal.contains("Tăng cân") -> "💪 Tăng cơ"
+                selectedGoal.contains("thể lực") -> "⚡ Thể lực"
+                else -> "🎯 Sức khỏe"
+            }
+            ProgressChip(text = shortGoal)
+        }
+        if (selectedLevel.isNotEmpty()) {
+            val shortLevel = when {
+                selectedLevel.contains("mới bắt đầu") -> "🌱 Người mới"
+                selectedLevel.contains("Trung bình") -> "🏃 Trung bình"
+                else -> "⚡ Nâng cao"
+            }
+            ProgressChip(text = shortLevel)
+        }
+        if (selectedConditions.isNotEmpty()) {
+            if (selectedConditions.contains("Bình thường, không chấn thương")) {
+                ProgressChip(text = "✅ Khỏe mạnh")
+            } else {
+                ProgressChip(text = "🤕 Hạn chế (${selectedConditions.size})")
+            }
+        }
+        if (selectedFrequency.isNotEmpty() && selectedDuration.isNotEmpty()) {
+            val shortFreq = when {
+                selectedFrequency.contains("2 - 3") -> "2-3 buổi"
+                selectedFrequency.contains("3 - 4") -> "3-4 buổi"
+                else -> "4-5 buổi"
+            }
+            val shortDur = when {
+                selectedDuration.contains("15 - 30") -> "15-30p"
+                selectedDuration.contains("30 - 45") -> "30-45p"
+                selectedDuration.contains("45 - 60") -> "45-60p"
+                else -> "60p+"
+            }
+            ProgressChip(text = "📅 $shortFreq ($shortDur)")
+        }
+    }
+}
+
+@Composable
+private fun SurveyCard(
+    text: String,
+    emoji: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) {
+                FitLocketTheme.colors.workout.copy(alpha = 0.08f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+            }
+        ),
+        border = BorderStroke(
+            width = if (isSelected) 2.dp else 1.dp,
+            color = if (isSelected) FitLocketTheme.colors.workout else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 2.dp else 0.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isSelected) FitLocketTheme.colors.workout.copy(alpha = 0.15f)
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(text = emoji, fontSize = 20.sp)
+                }
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = text,
+                    fontSize = 14.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isSelected) FitLocketTheme.colors.workout else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 16.dp)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(FitLocketTheme.colors.workout),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Hoàn thành",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 16.dp)
+                        .size(20.dp)
+                        .border(1.5.dp, Color.LightGray.copy(alpha = 0.5f), CircleShape)
                 )
             }
         }
@@ -2035,323 +2681,610 @@ private fun WorkoutAssessmentOnboarding(
 @Composable
 private fun FitnessAssessmentWizard(
     onDismiss: () -> Unit,
-    onSubmit: (goal: String, level: String, conditions: List<String>, equipment: String) -> Unit
+    onSubmit: (goal: String, level: String, physicalCapacity: String, conditions: List<String>, frequency: String, duration: String, equipment: String) -> Unit
 ) {
     var step by remember { mutableStateOf(1) }
 
     // State for selections
     var selectedGoal by remember { mutableStateOf("") }
     var selectedLevel by remember { mutableStateOf("") }
+    var selectedPhysicalCapacity by remember { mutableStateOf("") }
     val selectedConditions = remember { mutableStateListOf<String>() }
-    var selectedEquipment by remember { mutableStateOf("") }
+    val selectedDays = remember { mutableStateListOf<Int>() }
+    var selectedFrequency by remember { mutableStateOf("") }
+    var selectedDuration by remember { mutableStateOf("") }
+    var equipmentCategory by remember { mutableStateOf("Full Gym") } // "Full Gym", "Home Gym", "Bodyweight"
+    val selectedHomeTools = remember { mutableStateListOf<String>() }
 
-    val goals = listOf(
-        "Giảm cân & Đốt mỡ thừa",
-        "Tăng cân & Tăng cơ bắp",
-        "Tăng thể lực & Sức bền",
-        "Duy trì vóc dáng & Sức khỏe chung"
+    val goalsMapping = listOf(
+        Triple("Giảm cân & Đốt mỡ", "🔥", "Giảm cân & Đốt mỡ thừa"),
+        Triple("Tăng cân & Tăng cơ", "💪", "Tăng cân & Tăng cơ bắp"),
+        Triple("Tăng thể lực & Sức bền", "⚡", "Tăng thể lực & Sức bền"),
+        Triple("Giữ dáng & Sức khỏe", "🎯", "Duy trì vóc dáng & Sức khỏe chung")
     )
 
-    val levels = listOf(
-        "Người mới bắt đầu (Ít khi tập luyện)",
-        "Trung bình (Tập 1-2 lần / tuần)",
-        "Nâng cao (Tập trên 3 lần / tuần)"
+    val levelsMapping = listOf(
+        Triple("Người mới bắt đầu", "🌱", "Người mới bắt đầu (Ít khi tập luyện, dưới 1 tháng kinh nghiệm)"),
+        Triple("Trung bình (Tập 1-2 lần/tuần)", "🏃", "Trung bình (Tập 1-2 lần / tuần, 1-6 tháng kinh nghiệm)"),
+        Triple("Nâng cao (Tập >3 lần/tuần)", "⚡", "Nâng cao (Tập trên 3 lần / tuần, trên 6 tháng kinh nghiệm)")
     )
 
-    val conditions = listOf(
-        "Bình thường, không chấn thương",
-        "Đau khớp gối / Cổ chân",
-        "Đau thắt lưng / Cột sống",
-        "Vấn đề tim mạch / Huyết áp cao",
-        "Đau vai / Cổ tay"
+    val physicalCapacityMapping = listOf(
+        Triple("Thể lực yếu", "🐢", "Thể lực yếu: Đi bộ nhanh 10 phút đã mệt, khó hít đất, không leo cầu thang được nhiều tầng"),
+        Triple("Thể lực trung bình", "🚶", "Thể lực trung bình: Có thể đi bộ 30 phút, leo được 3-5 tầng cầu thang, hít đất được 5-15 cái"),
+        Triple("Thể lực tốt", "🏃", "Thể lực tốt: Có thể chạy bộ 15-20 phút liên tục, hít đất 15-30 cái, squat tốt"),
+        Triple("Thể lực xuất sắc", "🔥", "Thể lực xuất sắc: Chạy bộ trên 30 phút, hít đất 30+ cái, tập gym đều đặn không mệt mỏi")
     )
 
-    val equipments = listOf(
-        "Tập tại nhà (Không cần dụng cụ)",
-        "Tập tại nhà (Tạ đơn + thảm tập)",
-        "Phòng Gym (Đầy đủ dụng cụ)"
+    val conditionsMapping = listOf(
+        Triple("Bình thường, không chấn thương", "✅", "Bình thường, không chấn thương"),
+        Triple("Đau khớp gối / Cổ chân", "🦵", "Đau khớp gối / Cổ chân"),
+        Triple("Đau thắt lưng / Cột sống", "🦴", "Đau thắt lưng / Cột sống"),
+        Triple("Vấn đề tim mạch / Huyết áp", "❤️", "Vấn đề tim mạch / Huyết áp cao"),
+        Triple("Đau vai / Cổ tay", "💪", "Đau vai / Cổ tay")
     )
 
-    AlertDialog(
+    val weekDays = listOf(
+        Pair("T2", 0),
+        Pair("T3", 1),
+        Pair("T4", 2),
+        Pair("T5", 3),
+        Pair("T6", 4),
+        Pair("T7", 5),
+        Pair("CN", 6)
+    )
+
+    val durationsMapping = listOf(
+        Triple("Tập nhanh (15 - 30 phút/buổi)", "⏱️", "Tập nhanh (15 - 30 phút / buổi)"),
+        Triple("Trung bình (30 - 45 phút/buổi)", "🕒", "Trung bình (30 - 45 phút / buổi)"),
+        Triple("Tiêu chuẩn (45 - 60 phút/buổi)", "⏰", "Tiêu chuẩn (45 - 60 phút / buổi)"),
+        Triple("Chuyên sâu (Trên 60 phút/buổi)", "⏳", "Chuyên sâu (Trên 60 phút / buổi)")
+    )
+
+    val homeEquipments = listOf(
+        Triple("Tạ đòn (Barbell)", "🏋️‍♂️", "Tạ đòn"),
+        Triple("Tạ đơn (Dumbbell)", "🏋️", "Tạ đơn"),
+        Triple("Tạ ấm (Kettlebell)", "🔔", "Tạ ấm"),
+        Triple("Máy tập (Machine)", "🦾", "Máy tập"),
+        Triple("Cáp tập (Cables)", "🪢", "Cáp tập"),
+        Triple("Dây kháng lực (Band)", "🎗️", "Dây kháng lực")
+    )
+
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        title = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                // Top header bar (Title + Close button)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (step > 1) {
+                        IconButton(onClick = { step-- }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Quay lại",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(48.dp))
+                    }
+
                     Text(
-                        text = "Đánh giá thể chất ($step/4)",
+                        text = "Khảo sát thể chất",
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 18.sp
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+
+                    IconButton(onClick = onDismiss) {
                         Icon(
-                            Icons.Default.Close,
+                            imageVector = Icons.Default.Close,
                             contentDescription = "Đóng",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                // Progress Bar
+
+                // Horizontal thin progress bar
                 LinearProgressIndicator(
-                    progress = step / 4f,
+                    progress = { step / 4f },
                     color = FitLocketTheme.colors.workout,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .height(4.dp)
                 )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                when (step) {
-                    1 -> {
-                        Text(
-                            text = "Mục tiêu tập luyện của bạn là gì?",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        goals.forEach { item ->
-                            val isSelected = selectedGoal == item
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedGoal = item },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isSelected) FitLocketTheme.colors.workout.copy(alpha = 0.12f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                ),
-                                border = if (isSelected) BorderStroke(1.5.dp, FitLocketTheme.colors.workout) else null
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = isSelected,
-                                        onClick = { selectedGoal = item },
-                                        colors = RadioButtonDefaults.colors(selectedColor = FitLocketTheme.colors.workout)
+
+                // 4 Steps Header indicators
+                StepIndicatorHeader(currentStep = step)
+
+                // Summary chips for previous steps
+                if (step > 1) {
+                    ProgressChipsRow(
+                        selectedGoal = selectedGoal,
+                        selectedLevel = selectedLevel,
+                        selectedConditions = selectedConditions.toList(),
+                        selectedFrequency = selectedFrequency,
+                        selectedDuration = selectedDuration
+                    )
+                }
+
+                // Question Body
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    when (step) {
+                        1 -> {
+                            // Step 1: Mục tiêu & Thể chất
+                            Text(
+                                text = "Mục tiêu tập luyện chính của bạn là gì?",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    val item1 = goalsMapping[0]
+                                    SurveyCard(
+                                        text = item1.first,
+                                        emoji = item1.second,
+                                        isSelected = selectedGoal == item1.third,
+                                        onClick = { selectedGoal = item1.third },
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = item,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSelected) FitLocketTheme.colors.workout else MaterialTheme.colorScheme.onSurface
+                                    val item2 = goalsMapping[1]
+                                    SurveyCard(
+                                        text = item2.first,
+                                        emoji = item2.second,
+                                        isSelected = selectedGoal == item2.third,
+                                        onClick = { selectedGoal = item2.third },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    val item3 = goalsMapping[2]
+                                    SurveyCard(
+                                        text = item3.first,
+                                        emoji = item3.second,
+                                        isSelected = selectedGoal == item3.third,
+                                        onClick = { selectedGoal = item3.third },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    val item4 = goalsMapping[3]
+                                    SurveyCard(
+                                        text = item4.first,
+                                        emoji = item4.second,
+                                        isSelected = selectedGoal == item4.third,
+                                        onClick = { selectedGoal = item4.third },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(12.dp))
+
+                            Text(
+                                text = "Kinh nghiệm / Thể lực tập luyện hiện tại?",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                levelsMapping.forEach { item ->
+                                    SurveyCard(
+                                        text = item.first,
+                                        emoji = item.second,
+                                        isSelected = selectedLevel == item.third,
+                                        onClick = { selectedLevel = item.third }
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(12.dp))
+
+                            Text(
+                                text = "Khả năng thể chất thực tế của bạn?",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Đánh giá dựa trên sức bền và thể lực thực tế — không phụ thuộc vào cân nặng hay vóc dáng.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                physicalCapacityMapping.forEach { item ->
+                                    SurveyCard(
+                                        text = item.first,
+                                        emoji = item.second,
+                                        isSelected = selectedPhysicalCapacity == item.third,
+                                        onClick = { selectedPhysicalCapacity = item.third }
                                     )
                                 }
                             }
                         }
-                    }
-                    2 -> {
-                        Text(
-                            text = "Kinh nghiệm / Thể lực tập luyện hiện tại?",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        levels.forEach { item ->
-                            val isSelected = selectedLevel == item
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedLevel = item },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isSelected) FitLocketTheme.colors.workout.copy(alpha = 0.12f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                ),
-                                border = if (isSelected) BorderStroke(1.5.dp, FitLocketTheme.colors.workout) else null
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = isSelected,
-                                        onClick = { selectedLevel = item },
-                                        colors = RadioButtonDefaults.colors(selectedColor = FitLocketTheme.colors.workout)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = item,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSelected) FitLocketTheme.colors.workout else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    3 -> {
-                        Text(
-                            text = "Tình trạng sức khỏe & hạn chế cần lưu ý?",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "AI sẽ tự động loại bỏ các động tác nguy hiểm cho vùng khớp bị đau.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        conditions.forEach { item ->
-                            val isSelected = selectedConditions.contains(item)
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (item == "Bình thường, không chấn thương") {
-                                            selectedConditions.clear()
-                                            selectedConditions.add(item)
-                                        } else {
-                                            selectedConditions.remove("Bình thường, không chấn thương")
-                                            if (isSelected) {
-                                                selectedConditions.remove(item)
-                                            } else {
-                                                selectedConditions.add(item)
-                                            }
-                                        }
-                                    },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isSelected) FitLocketTheme.colors.workout.copy(alpha = 0.12f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                ),
-                                border = if (isSelected) BorderStroke(1.5.dp, FitLocketTheme.colors.workout) else null
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = isSelected,
-                                        onCheckedChange = {
-                                            if (item == "Bình thường, không chấn thương") {
+                        2 -> {
+                            // Step 2: Sức khỏe & Hạn chế
+                            Text(
+                                text = "Tình trạng sức khỏe & hạn chế chấn thương?",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "AI FitBot sẽ tự động tránh các bài tập gây áp lực lên vùng bị đau nhức của bạn.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                conditionsMapping.forEach { item ->
+                                    val isSelected = selectedConditions.contains(item.third)
+                                    SurveyCard(
+                                        text = item.first,
+                                        emoji = item.second,
+                                        isSelected = isSelected,
+                                        onClick = {
+                                            if (item.third == "Bình thường, không chấn thương") {
                                                 selectedConditions.clear()
-                                                selectedConditions.add(item)
+                                                selectedConditions.add(item.third)
                                             } else {
                                                 selectedConditions.remove("Bình thường, không chấn thương")
                                                 if (isSelected) {
-                                                    selectedConditions.remove(item)
+                                                    selectedConditions.remove(item.third)
                                                 } else {
-                                                    selectedConditions.add(item)
+                                                    selectedConditions.add(item.third)
                                                 }
                                             }
-                                        },
-                                        colors = CheckboxDefaults.colors(checkedColor = FitLocketTheme.colors.workout)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = item,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSelected) FitLocketTheme.colors.workout else MaterialTheme.colorScheme.onSurface
+                                        }
                                     )
                                 }
                             }
                         }
+                        3 -> {
+                            // Step 3: Tần suất (Chọn ngày tập cụ thể) & Thời lượng
+                            Text(
+                                text = "Những ngày nào bạn có thể tập luyện?",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                weekDays.forEach { (label, index) ->
+                                    val isSelected = selectedDays.contains(index)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) Color(0xFF0288D1) else MaterialTheme.colorScheme.surface)
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isSelected) Color(0xFF0288D1) else Color.LightGray.copy(alpha = 0.5f),
+                                                shape = CircleShape
+                                            )
+                                            .clickable {
+                                                if (isSelected) selectedDays.remove(index) else selectedDays.add(index)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (selectedDays.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Hoàn thành",
+                                        tint = Color(0xFF2E7D32),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Tuyệt vời! Bạn đã chọn ${selectedDays.size} ngày tập mỗi tuần.",
+                                        fontSize = 13.sp,
+                                        color = Color(0xFF2E7D32),
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(12.dp))
+
+                            Text(
+                                text = "Thời lượng rảnh tối đa mỗi buổi tập?",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                durationsMapping.forEach { item ->
+                                    SurveyCard(
+                                        text = item.first,
+                                        emoji = item.second,
+                                        isSelected = selectedDuration == item.third,
+                                        onClick = { selectedDuration = item.third }
+                                    )
+                                }
+                            }
+                        }
+                        4 -> {
+                            // Step 4: Dụng cụ & Địa điểm (MuscleWiki checklist)
+                            Text(
+                                text = "Không gian tập và dụng cụ sẵn có của bạn?",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    Triple("Full Gym", "🏢", "Phòng Gym"),
+                                    Triple("Home Gym", "🏋️", "Tự chọn"),
+                                    Triple("Bodyweight", "🏠", "Tay không")
+                                ).forEach { (category, emoji, label) ->
+                                    val isSelected = equipmentCategory == category
+                                    Card(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { equipmentCategory = category },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = if (isSelected) Color(0xFF0288D1).copy(alpha = 0.08f)
+                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                                        ),
+                                        border = BorderStroke(
+                                            width = if (isSelected) 2.dp else 1.dp,
+                                            color = if (isSelected) Color(0xFF0288D1) else Color.LightGray.copy(alpha = 0.3f)
+                                        )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(text = emoji, fontSize = 24.sp)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = label,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) Color(0xFF0288D1) else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            
+                            if (equipmentCategory == "Home Gym") {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "Chọn dụng cụ bạn có sẵn:",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    homeEquipments.chunked(2).forEach { rowItems ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            rowItems.forEach { item ->
+                                                val isToolSelected = selectedHomeTools.contains(item.third)
+                                                Card(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clickable {
+                                                            if (isToolSelected) selectedHomeTools.remove(item.third)
+                                                            else selectedHomeTools.add(item.third)
+                                                        },
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    colors = CardDefaults.cardColors(
+                                                        containerColor = if (isToolSelected) Color(0xFF0288D1).copy(alpha = 0.08f)
+                                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+                                                    ),
+                                                    border = BorderStroke(
+                                                        width = if (isToolSelected) 1.5.dp else 1.dp,
+                                                        color = if (isToolSelected) Color(0xFF0288D1) else Color.LightGray.copy(alpha = 0.3f)
+                                                    )
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(text = item.second, fontSize = 20.sp)
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text(
+                                                            text = item.first,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = if (isToolSelected) FontWeight.Bold else FontWeight.Normal,
+                                                            color = if (isToolSelected) Color(0xFF0288D1) else MaterialTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        if (isToolSelected) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(16.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color(0xFF0288D1)),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                 Icon(
+                                                                     imageVector = Icons.Default.Check,
+                                                                     contentDescription = "Đã chọn",
+                                                                     tint = Color.White,
+                                                                     modifier = Modifier.size(10.dp)
+                                                                 )
+                                                            }
+                                                        } else {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(16.dp)
+                                                                    .border(1.dp, Color.LightGray, CircleShape)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (rowItems.size < 2) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    4 -> {
-                        Text(
-                            text = "Địa điểm và dụng cụ bạn sẽ sử dụng?",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        equipments.forEach { item ->
-                            val isSelected = selectedEquipment == item
-                            Card(
+                }
+
+                // Bottom Action buttons
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    tonalElevation = 2.dp,
+                    shadowElevation = 8.dp,
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (step > 1) {
+                            OutlinedButton(
+                                onClick = { step-- },
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedEquipment = item },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isSelected) FitLocketTheme.colors.workout.copy(alpha = 0.12f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                ),
-                                border = if (isSelected) BorderStroke(1.5.dp, FitLocketTheme.colors.workout) else null
+                                    .weight(1f)
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    RadioButton(
-                                        selected = isSelected,
-                                        onClick = { selectedEquipment = item },
-                                        colors = RadioButtonDefaults.colors(selectedColor = FitLocketTheme.colors.workout)
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
                                     )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = item,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSelected) FitLocketTheme.colors.workout else MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Quay lại", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 }
                             }
                         }
+
+                        val isNextEnabled = when (step) {
+                            1 -> selectedGoal.isNotEmpty() && selectedLevel.isNotEmpty() && selectedPhysicalCapacity.isNotEmpty()
+                            2 -> selectedConditions.isNotEmpty()
+                            3 -> selectedDays.isNotEmpty() && selectedDuration.isNotEmpty()
+                            4 -> if (equipmentCategory == "Home Gym") selectedHomeTools.isNotEmpty() else true
+                            else -> false
+                        }
+
+                        Button(
+                            onClick = {
+                                if (step < 4) {
+                                    if (step == 3) {
+                                        val sortedDays = selectedDays.sorted()
+                                        val dayNames = listOf("Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật")
+                                        val selectedDayNames = sortedDays.map { dayNames[it] }
+                                        selectedFrequency = "Tập ${selectedDays.size} buổi / tuần vào các ngày: ${selectedDayNames.joinToString(", ")}"
+                                    }
+                                    step++
+                                } else {
+                                    val finalEquipment = when (equipmentCategory) {
+                                        "Full Gym" -> "Phòng Gym (Đầy đủ dụng cụ)"
+                                        "Bodyweight" -> "Tập tại nhà (Không cần dụng cụ)"
+                                        else -> {
+                                            if (selectedHomeTools.isEmpty()) {
+                                                "Tập tại nhà (Không cần dụng cụ)"
+                                            } else {
+                                                "Tập tại nhà có dụng cụ: ${selectedHomeTools.joinToString(", ")}"
+                                            }
+                                        }
+                                    }
+                                    onSubmit(
+                                        selectedGoal,
+                                        selectedLevel,
+                                        selectedPhysicalCapacity,
+                                        selectedConditions.toList(),
+                                        selectedFrequency,
+                                        selectedDuration,
+                                        finalEquipment
+                                    )
+                                }
+                            },
+                            enabled = isNextEnabled,
+                            modifier = Modifier
+                                .weight(if (step > 1) 2f else 1f)
+                                .height(52.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF0288D1),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = if (step < 4) "Tiếp theo" else "Hoàn thành & Phân tích",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (step < 4) {
-                        step++
-                    } else {
-                        onSubmit(
-                            selectedGoal,
-                            selectedLevel,
-                            selectedConditions.toList(),
-                            selectedEquipment
-                        )
-                    }
-                },
-                enabled = when (step) {
-                    1 -> selectedGoal.isNotEmpty()
-                    2 -> selectedLevel.isNotEmpty()
-                    3 -> selectedConditions.isNotEmpty()
-                    4 -> selectedEquipment.isNotEmpty()
-                    else -> false
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = FitLocketTheme.colors.workout),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(
-                    text = if (step < 4) "Tiếp theo" else "Hoàn thành & Phân tích",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        dismissButton = {
-            if (step > 1) {
-                TextButton(onClick = { step-- }) {
-                    Text("Quay lại", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                TextButton(onClick = onDismiss) {
-                    Text("Hủy", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
-    )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -2471,4 +3404,167 @@ private fun AssessmentResultDialog(
             }
         }
     )
+}
+
+@Composable
+private fun SampleRoadmapDialog(
+    onDismiss: () -> Unit,
+    onStartAssessment: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(20.dp)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "📋 Lộ Trình Tập Mẫu (4 Tuần)",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Đóng",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                // Intro subtitle
+                Text(
+                    text = "Đây là lộ trình mẫu chuẩn giúp cân bằng các nhóm cơ toàn thân và tối ưu sức bền. Để nhận lịch cá nhân hóa từ AI, hãy thực hiện khảo sát thể chất.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
+
+                Spacer(Modifier.height(20.dp))
+
+                // List of sample weeks/days
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    val sampleWeeks = listOf(
+                        Pair("TUẦN 1 & 2: THÍCH NGHI & KÍCH HOẠT CƠ", listOf(
+                            Triple("Thứ 2 (Toàn thân)", "Tập trung các bài đa khớp (Compound): Squat, Bench Press, Barbell Row để kích hoạt hệ thần kinh.", listOf("Bench Press (3x10)", "Squat (3x10)", "Barbell Row (3x10)")),
+                            Triple("Thứ 4 (Cardio & Bụng)", "Gia tăng sức bền tim mạch và làm săn chắc cơ trung tâm.", listOf("Plank (3x60s)", "Bicycle Crunch (3x15)", "Jumping Jacks (3x45s)")),
+                            Triple("Thứ 6 (Pha cơ/Lực)", "Bài tập kết hợp thân trên & thân dưới tăng cường trao đổi chất.", listOf("Deadlift (3x8)", "Military Press (3x10)", "Lunges (3x12)")),
+                        )),
+                        Pair("TUẦN 3 & 4: TĂNG CƯỜNG THỂ LỰC & CƯỜNG ĐỘ", listOf(
+                            Triple("Thứ 2 (Thân trên - Push)", "Kích thích cơ ngực, vai, tay sau phát triển.", listOf("Incline Dumbbell Press (4x10)", "Lateral Raise (3x12)", "Tricep Pushdown (4x12)")),
+                            Triple("Thứ 4 (Thân dưới - Pull)", "Xây dựng cơ đùi sau, mông và lưng xô.", listOf("Romanian Deadlift (4x10)", "Lat Pulldown (4x12)", "Leg Curl (3x15)")),
+                            Triple("Thứ 6 (Toàn thân tối ưu)", "Kết hợp tất cả các chuyển động căn bản để đốt mỡ tối đa.", listOf("Thruster (3x10)", "Pull-up / Inverted Row (3x10)", "Kettlebell Swing (3x15)")),
+                        ))
+                    )
+
+                    sampleWeeks.forEach { (weekTitle, days) ->
+                        Text(
+                            text = weekTitle,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = FitLocketTheme.colors.workout,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+
+                        days.forEach { (dayName, dayDesc, exercises) ->
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = dayName,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = dayDesc,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        lineHeight = 15.sp
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = "Danh sách bài tập mẫu:",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    exercises.forEach { ex ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "•",
+                                                fontSize = 12.sp,
+                                                color = FitLocketTheme.colors.workout,
+                                                modifier = Modifier.width(12.dp)
+                                            )
+                                            Text(
+                                                text = ex,
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                // Bottom CTA action button to transition to assessment
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onStartAssessment()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0288D1)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    Text(
+                        text = "Nhận lộ trình cá nhân hóa từ AI ngay",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
 }

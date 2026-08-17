@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.fitlocket.data.model.CalorieEntry
+import com.example.fitlocket.ui.components.SkeletonCard
 import com.example.fitlocket.ui.viewmodel.CalorieViewModel
 import com.example.fitlocket.util.formatNumber
 import java.text.SimpleDateFormat
@@ -59,7 +60,7 @@ fun CalorieHistoryScreen(
         )
     }
     var monthOffset by remember { mutableStateOf(0) }
-    val daySdf = SimpleDateFormat("EEEE, dd/MM/yyyy", Locale("vi", "VN"))
+    val daySdf = SimpleDateFormat("EEEE, dd/MM/yyyy", Locale.forLanguageTag("vi-VN"))
 
     val currentDayStart = viewDayStart
     val currentDayEnd = Calendar.getInstance().apply {
@@ -206,8 +207,16 @@ fun CalorieHistoryScreen(
 
             // ─── LOADING ───
             if (historyState.isLoading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = accentOrange)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    repeat(4) {
+                        SkeletonCard()
+                    }
                 }
                 return@Column
             }
@@ -355,7 +364,7 @@ private fun MonthDateNavigator(
     onNext: () -> Unit,
     isCurrent: Boolean
 ) {
-    val sdf = SimpleDateFormat("MMMM yyyy", Locale("vi", "VN"))
+    val sdf = SimpleDateFormat("MMMM yyyy", Locale.forLanguageTag("vi-VN"))
     val cal = Calendar.getInstance().apply { add(Calendar.MONTH, monthOffset) }
     val monthStr = sdf.format(cal.time).replaceFirstChar { it.uppercase() }
 

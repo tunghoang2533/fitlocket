@@ -59,7 +59,7 @@ val DarkOnSurface = Color(0xFFE0E0E0)
 val DarkOnSurfaceVariant = Color(0xFF9E9E9E)
 val DarkOutline = Color(0xFF333333)
 val DarkOutlineVariant = Color(0xFF424242)
-val DarkScrim = Color(0xFF666666)
+val DarkScrim = Color(0xFF9E9E9E)
 
 // ============================================================================
 //  APP-SPECIFIC CUSTOM COLORS

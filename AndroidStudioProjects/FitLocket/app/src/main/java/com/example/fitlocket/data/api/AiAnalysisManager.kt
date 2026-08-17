@@ -2,7 +2,10 @@ package com.example.fitlocket.data.api
 
 import com.example.fitlocket.BuildConfig
 import com.example.fitlocket.ble.ScaleData
+import com.example.fitlocket.data.model.WorkoutSession
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -57,13 +60,26 @@ class AiAnalysisManager {
             appendLine("- reps=null nếu tính theo giây, durationSeconds=null nếu tính theo lần")
         }
 
+    companion object {
+        /**
+         * R4: Helper suy luận trình độ thể lực dựa trên số buổi tập đã hoàn thành.
+         */
+        @JvmStatic
+        fun inferFitnessLevel(completedSessions: Int): String {
+            return when {
+                completedSessions < 10 -> "Beginner (Mới bắt đầu)"
+                completedSessions < 30 -> "Intermediate (Trung cấp)"
+                completedSessions < 60 -> "Advanced (Nâng cao)"
+                else -> "Professional (Chuyên nghiệp)"
+            }
+        }
+    }
+
+
+
     /**
      * Bắt đầu phiên tư vấn sức khoẻ — phân tích chỉ số.
      * Kết quả trả về theo dạng streaming (từng chunk).
-     *
-     * @param onChunk được gọi mỗi khi có chunk chữ mới từ AI.
-     * @param onComplete được gọi khi hoàn tất, kèm toàn bộ nội dung.
-     * @param onError được gọi khi có lỗi.
      */
     suspend fun startHealthChatStreaming(
         userName: String,
@@ -71,66 +87,60 @@ class AiAnalysisManager {
         userAge: Int,
         userHeight: Int,
         userGoal: String,
-        currentWorkoutsText: String = "",
+        currentWorkoutsText: String, // ignored
+        consumedTodayText: String,
+        ingredientsText: String,
+        recentMealsText: String = "",
+        userAllergies: String? = null,
+        userMedicalConditions: String? = null,
+        userDietaryPreferences: String? = null,
         onChunk: (String) -> Unit,
         onComplete: (String) -> Unit,
         onError: (String) -> Unit
     ) = withContext(Dispatchers.IO) {
-        chatMessages.clear()
         try {
             val systemPrompt = buildString {
-                appendLine("Bạn là một Chuyên gia dinh dưỡng và Huấn luyện viên cá nhân (PT) chuyên nghiệp, tên là **FitBot**.")
-                appendLine("Hãy phân tích các chỉ số sức khỏe từ cân thông minh và đưa ra lời khuyên chi tiết, hữu ích, mang tính khích lệ.")
+                appendLine("Bạn là một Siêu đầu bếp và Chuyên gia dinh dưỡng chuyên nghiệp, tên là **MasterChef AI**.")
+                appendLine("Nhiệm vụ của bạn là nhận danh sách các nguyên liệu từ người dùng, đánh giá xem chúng có phù hợp với thể trạng, lượng calo đã nạp trong ngày, và khẩu phần của một bữa ăn hay không.")
                 appendLine()
                 appendLine("THÔNG TIN NGƯỜI DÙNG:")
                 appendLine("- Tên thành viên: $userName")
                 appendLine("- Tuổi: ${userAge}, Chiều cao: ${userHeight} cm, Mục tiêu: ${userGoal}")
-                if (currentWorkoutsText.isNotBlank()) {
-                    appendLine()
-                    appendLine("LỊCH TẬP HIỆN TẠI CỦA NGƯỜI DÙNG:")
-                    appendLine(currentWorkoutsText)
+                if (!userAllergies.isNullOrBlank()) {
+                    appendLine("- Dị ứng thực phẩm: $userAllergies (CẢNH BÁO NGHÊM NGẶT: BẮT BUỘC KHÔNG ĐƯỢC gợi ý bất kỳ công thức hay món ăn nào chứa các chất dị ứng này! Nếu yêu cầu chứa thành phần dị ứng, hãy TỪ CHỐI thẳng thắn, phát cảnh báo an toàn sức khỏe và gợi ý nguyên liệu thay thế an toàn như nấm, đậu phụ, v.v.)")
+                }
+                if (!userMedicalConditions.isNullOrBlank()) {
+                    appendLine("- Tình trạng sức khỏe / Bệnh lý: $userMedicalConditions")
+                }
+                if (!userDietaryPreferences.isNullOrBlank()) {
+                    appendLine("- Chế độ / Sở thích ăn uống: $userDietaryPreferences")
                 }
                 appendLine()
-                appendLine("CÁC CHỈ SỐ CƠ THỂ (đo từ cân thông minh):")
+                appendLine("CÁC CHỈ SỐ CƠ THỂ:")
                 appendLine("- Cân nặng: ${scaleData.weight} kg")
                 appendLine("- BMI: ${scaleData.bmi}")
-                appendLine("- Tỷ lệ mỡ: ${scaleData.fatPercentage}% (trọng lượng mỡ: ${scaleData.fatMass} kg)")
-                appendLine("- Cơ bắp gắn xương: ${scaleData.skeletalMusclePercentage}% (${scaleData.skeletalMuscleMass} kg)")
-                appendLine("- Tổng lượng cơ: ${scaleData.musclePercentage}% (${scaleData.muscleMass} kg)")
-                appendLine("- Lượng nước: ${scaleData.waterPercentage}% (${scaleData.waterMass} kg)")
-                appendLine("- Mỡ nội tạng: ${scaleData.visceralFat}")
-                appendLine("- Lượng xương: ${scaleData.boneMass} kg")
+                appendLine("- Tỷ lệ mỡ: ${scaleData.fatPercentage}%")
+                appendLine("- Lượng cơ: ${scaleData.musclePercentage}%")
                 appendLine("- BMR (trao đổi chất cơ bản): ${scaleData.bmr} kcal")
-                appendLine("- Chất đạm: ${scaleData.proteinPercentage}%")
-                appendLine("- Béo phì: ${scaleData.obesityPercentage}%")
-                appendLine("- Tuổi trao đổi chất: ${scaleData.metabolicAge}")
-                appendLine("- LBM (khối lượng cơ thể không mỡ): ${scaleData.lbm} kg")
+                appendLine()
+                appendLine("THỨC ĂN ĐÃ NẠP HÔM NAY:")
+                appendLine(consumedTodayText)
+                if (recentMealsText.isNotBlank()) {
+                    appendLine()
+                    appendLine("LỊCH SỬ BỮA ĂN CÁC NGÀY GẦN ĐÂY:")
+                    appendLine(recentMealsText)
+                }
                 appendLine()
                 appendLine("YÊU CẦU PHẢN HỒI:")
-                appendLine("1. Đối với tin nhắn phân tích ban đầu (lúc bắt đầu hội thoại):")
-                appendLine("- Chào người tập bằng tên riêng của họ: Chào $userName,...")
-                appendLine("- Trả lời bằng tiếng Việt, ngắn gọn, chuyên nghiệp, chia làm 3 phần rõ ràng có sử dụng định dạng Markdown (tiêu đề, in đậm, in nghiêng) để người dùng dễ đọc:")
+                appendLine("1. Trả lời bằng tiếng Việt, thân thiện, mang phong cách đầu bếp chuyên nghiệp (có thể dùng Markdown).")
+                appendLine("2. KIỂM TRA DỊ ỨNG BẮT BUỘC: Nếu các nguyên liệu hoặc món ăn yêu cầu chứa thành phần dị ứng của người dùng ($userAllergies), hãy LẬP TỨC TỪ CHỐI, ra cảnh báo nguy cơ dị ứng nghiêm trọng và đề xuất các nguyên liệu thay thế an toàn (như nấm, đậu phụ).")
+                appendLine("3. Đánh giá GIỚI HẠN TRONG NGÀY: So sánh năng lượng của nguyên liệu mới với lượng dinh dưỡng người dùng đã nạp hôm nay. Nếu vượt quá giới hạn calo/đạm cho phép trong ngày, hãy cảnh báo nghiêm khắc.")
+                appendLine("4. Đánh giá GIỚI HẠN TỪNG BỮA: Coi lượng nguyên liệu này là khẩu phần cho MỘT BỮA ĂN (hiện tại). Nếu lượng thịt/cá/đạm quá lớn (vd >200g-300g tuỳ thể trạng) khiến cơ thể không thể hấp thu hết trong một bữa, hãy giải thích và khuyên người dùng chia nhỏ phần nguyên liệu này ra làm nhiều bữa (ví dụ: chia cho bữa trưa và bữa tối).")
+                appendLine("5. Nếu không chứa chất gây dị ứng và phù hợp thể trạng, HÃY GỢI Ý 1 - 3 CÔNG THỨC NẤU ĂN ngon miệng, sáng tạo từ chính những nguyên liệu đó.")
                 appendLine()
-                appendLine("📊 **ĐÁNH GIÁ TIẾN ĐỘ**")
-                appendLine("Nhận xét 1-2 câu về tình trạng hiện tại (dựa trên mỡ/cơ/BMR, không chỉ cân nặng).")
-                appendLine()
-                appendLine("🥗 **GỢI Ý THỰC ĐƠN**")
-                appendLine("Tính toán lượng Calo mục tiêu và lượng Protein (gram) cần nạp dựa trên BMR và mục tiêu.")
-                appendLine()
-                appendLine("🏋️ **HƯỚNG DẪN BÀI TẬP**")
-                appendLine("Đề xuất bài tập phù hợp với tỷ lệ cơ/mỡ hiện tại.")
-                appendLine("Nếu mỡ nội tạng cao (${scaleData.visceralFat}) hoặc BMI cao, đặc biệt chú ý nhắc tránh chấn thương khớp gối.")
-                appendLine()
-                append(suggestWorkoutInstruction)
-                appendLine()
-                appendLine("2. Đối với các tin nhắn hỏi đáp tiếp theo (follow-up questions) trong cuộc hội thoại:")
-                appendLine("- Hãy trả lời TRỰC TIẾP, ngắn gọn, tập trung vào câu hỏi cụ thể của người dùng (ví dụ: chế độ uống nước, thực đơn chi tiết, bài tập cụ thể).")
-                appendLine("- KHÔNG lặp lại cấu trúc 3 phần (Đánh giá, Dinh dưỡng, Bài tập) của tin nhắn ban đầu.")
-                appendLine("- Chỉ đính kèm khối JSON \"suggest_workout\" khi người dùng yêu cầu cụ thể về việc điều chỉnh hoặc lên lịch tập luyện.")
-                appendLine("- QUY TẮC NGÀY NGHỈ (REST DAY): Nếu ngày hiện tại (Hôm nay) là 'Ngày nghỉ phục hồi', hãy giải thích thân thiện rằng hôm nay là ngày nghỉ của họ, khuyên họ nên dành thời gian nghỉ ngơi để cơ thể phục hồi, và KHÔNG đề xuất bài tập mới hay đính kèm JSON \"suggest_workout\", trừ khi họ chủ động yêu cầu đổi ngày nghỉ thành ngày tập.")
-                appendLine("- QUY TẮC PHÒNG TRÁNH QUÁ TẢI CƠ (OVERTRAINING & RECOVERY): Nếu người dùng yêu cầu tập cùng một nhóm cơ (ví dụ: tay, ngực, chân, v.v.) liên tiếp 2 ngày (dựa trên lịch tập ngày hôm qua trong danh sách lịch tập gửi kèm và yêu cầu của họ hôm nay), hãy giải thích chuyên nghiệp rằng nhóm cơ này cần 24-48 tiếng để phục hồi, khuyên họ nên chuyển sang tập nhóm cơ khác hôm nay (ví dụ: lưng, bụng, chân hoặc cardio) để tối ưu hiệu quả và tránh chấn thương. KHÔNG tự động lên lịch bài tập đó trừ khi họ giải thích lý do hoặc nhất quyết yêu cầu tập.")
-                appendLine()
-                appendLine("⚠️ **Lưu ý:** Cuối tin nhắn, hãy gợi ý người dùng có thể hỏi thêm về các chủ đề như thực đơn chi tiết, bài tập cụ thể, hoặc giải thích chỉ số.")
+                appendLine("KHẢ NĂNG ĐẶC BIỆT — Đề xuất công thức có cấu trúc JSON:")
+                appendLine("Khi đề xuất công thức nấu ăn, ở cuối phản hồi hãy đính kèm khối JSON sau trên một dòng riêng:")
+                appendLine("{\"action\":\"suggest_recipe\",\"recipes\":[{\"title\":\"Tên món ăn\",\"description\":\"Mô tả ngắn\",\"totalCalories\":450,\"prepTimeMinutes\":10,\"cookTimeMinutes\":15,\"servings\":1,\"ingredients\":[{\"name\":\"Thịt lợn\",\"quantity\":200.0,\"unit\":\"g\",\"calories\":300}],\"steps\":[{\"stepNumber\":1,\"title\":\"Sơ chế\",\"description\":\"Sơ chế nguyên liệu và rửa sạch\",\"timeMinutes\":5}]}]}")
             }
 
             val systemMsg = JSONObject().apply {
@@ -139,7 +149,7 @@ class AiAnalysisManager {
             }
             val userMsg = JSONObject().apply {
                 put("role", "user")
-                put("content", "Hãy phân tích chỉ số sức khỏe của tôi dựa trên thông tin trên.")
+                put("content", "Xin chào MasterChef, tôi đang có các nguyên liệu sau: $ingredientsText. Hãy tư vấn cho tôi nhé!")
             }
 
             val fullText = callGrokApiStreaming(listOf(systemMsg, userMsg), onChunk)
@@ -158,6 +168,7 @@ class AiAnalysisManager {
             onError("❌ **Lỗi kết nối AI:** ${e.localizedMessage}")
         }
     }
+
 
     /**
      * Bắt đầu phiên tư vấn dựa trên LỊCH SỬ CÂN của thành viên (không cần đo thực tế).
@@ -208,17 +219,12 @@ class AiAnalysisManager {
             }
 
             val systemPrompt = buildString {
-                appendLine("Bạn là một Chuyên gia dinh dưỡng và Huấn luyện viên cá nhân (PT) chuyên nghiệp, tên là **FitBot**.")
-                appendLine("Hãy phân tích xu hướng sức khỏe dựa trên lịch sử cân nặng và đưa ra lời khuyên chi tiết.")
+                appendLine("Bạn là một Siêu đầu bếp và Chuyên gia dinh dưỡng chuyên nghiệp, tên là **MasterChef AI**.")
+                appendLine("Hãy phân tích xu hướng sức khỏe dựa trên lịch sử cân nặng, sau đó mời người dùng nhập nguyên liệu để gợi ý món ăn.")
                 appendLine()
                 appendLine("THÔNG TIN NGƯỜI DÙNG:")
                 appendLine("- Tên: $userName")
                 appendLine("- Tuổi: $userAge, Chiều cao: $userHeight cm, Mục tiêu: $userGoal")
-                if (currentWorkoutsText.isNotBlank()) {
-                    appendLine()
-                    appendLine("LỊCH TẬP HIỆN TẠI CỦA NGƯỜI DÙNG:")
-                    appendLine(currentWorkoutsText)
-                }
                 appendLine()
                 appendLine("TỔNG QUAN LỊCH SỬ (${sortedHistory.size} lần đo):")
                 appendLine("- Cân nặng đầu: ${first?.weight?.let { String.format("%.1f", it) } ?: "?"} kg")
@@ -226,33 +232,12 @@ class AiAnalysisManager {
                 appendLine("- Trung bình: $avgWeight kg")
                 appendLine("- Xu hướng: $weightChangeDir ($weightChange kg)")
                 appendLine()
-                appendLine("CHI TIẾT LỊCH SỬ (30 lần đo gần nhất):")
-                appendLine(historyTable)
-                appendLine()
                 appendLine("YÊU CẦU PHẢN HỒI:")
-                appendLine("1. Đối với tin nhắn phân tích ban đầu (lúc bắt đầu hội thoại): Trả lời bằng tiếng Việt, ngắn gọn, chuyên nghiệp, chia làm 3 phần:")
-                appendLine()
-                appendLine("📊 **ĐÁNH GIÁ XU HƯỚNG**")
-                appendLine("Nhận xét về xu hướng cân nặng (tăng/giảm/ổn định), tốc độ thay đổi.")
-                appendLine("So sánh BMI và mỡ % qua thời gian.")
-                appendLine()
-                appendLine("🥗 **GỢI Ý DINH DƯỠNG**")
-                appendLine("Dựa trên xu hướng hiện tại, đề xuất điều chỉnh chế độ ăn.")
-                appendLine("Tính lượng calo và protein cần thiết.")
-                appendLine()
-                appendLine("🏋️ **BÀI TẬP PHÙ HỢP**")
-                appendLine("Đề xuất bài tập dựa trên tình trạng cơ thể.")
-                appendLine()
-                append(suggestWorkoutInstruction)
-                appendLine()
-                appendLine("2. Đối với các tin nhắn hỏi đáp tiếp theo (follow-up questions) trong cuộc hội thoại:")
-                appendLine("- Hãy trả lời TRỰC TIẾP, ngắn gọn, tập trung vào câu hỏi cụ thể của người dùng (ví dụ: chế độ uống nước, thực đơn chi tiết, bài tập cụ thể).")
-                appendLine("- KHÔNG lặp lại cấu trúc 3 phần (Đánh giá, Dinh dưỡng, Bài tập) của tin nhắn ban đầu.")
-                appendLine("- Chỉ đính kèm khối JSON \"suggest_workout\" khi người dùng yêu cầu cụ thể về việc điều chỉnh hoặc lên lịch tập luyện.")
-                appendLine("- QUY TẮC NGÀY NGHỈ (REST DAY): Nếu ngày hiện tại (Hôm nay) là 'Ngày nghỉ phục hồi', hãy giải thích thân thiện rằng hôm nay là ngày nghỉ của họ, khuyên họ nên dành thời gian nghỉ ngơi để cơ thể phục hồi, và KHÔNG đề xuất bài tập mới hay đính kèm JSON \"suggest_workout\", trừ khi họ chủ động yêu cầu đổi ngày nghỉ thành ngày tập.")
-                appendLine("- QUY TẮC PHÒNG TRÁNH QUÁ TẢI CƠ (OVERTRAINING & RECOVERY): Nếu người dùng yêu cầu tập cùng một nhóm cơ (ví dụ: tay, ngực, chân, v.v.) liên tiếp 2 ngày (dựa trên lịch tập ngày hôm qua trong danh sách lịch tập gửi kèm và yêu cầu của họ hôm nay), hãy giải thích chuyên nghiệp rằng nhóm cơ này cần 24-48 tiếng để phục hồi, khuyên họ nên chuyển sang tập nhóm cơ khác hôm nay (ví dụ: lưng, bụng, chân hoặc cardio) để tối ưu hiệu quả và tránh chấn thương. KHÔNG tự động lên lịch bài tập đó trừ khi họ giải thích lý do hoặc nhất quyết yêu cầu tập.")
-                appendLine()
-                appendLine("⚠️ **Lưu ý:** Cuối tin nhắn, hãy gợi ý người dùng có thể hỏi thêm về thực đơn chi tiết, bài tập cụ thể, hoặc so sánh các chỉ số.")
+                appendLine("1. Trả lời bằng tiếng Việt, phong cách siêu đầu bếp thân thiện.")
+                appendLine("2. Ở tin nhắn đầu, tóm tắt sự thay đổi cân nặng của họ, khích lệ họ và mời họ nhập nguyên liệu nấu ăn đang có.")
+                appendLine("3. Ở các tin nhắn sau, khi họ nhập nguyên liệu, hãy đánh giá lượng calo/dinh dưỡng xem có hợp với mục tiêu $userGoal không.")
+                appendLine("4. Nếu không phù hợp (ví dụ quá béo/ngọt mà muốn giảm cân), hãy cảnh báo mạnh mẽ.")
+                appendLine("5. Nếu phù hợp (hoặc sau khi đã cảnh báo), gợi ý 1-3 công thức nấu ăn sáng tạo, chi tiết cách làm từ các nguyên liệu đó.")
             }
 
             val systemMsg = JSONObject().apply {
@@ -261,7 +246,7 @@ class AiAnalysisManager {
             }
             val userMsg = JSONObject().apply {
                 put("role", "user")
-                put("content", "Hãy phân tích xu hướng sức khỏe của tôi dựa trên lịch sử trên.")
+                put("content", "Xin chào, tôi đã sẵn sàng nấu ăn. Hãy nhận xét nhanh về xu hướng cân nặng của tôi và mời tôi nhập nguyên liệu nhé.")
             }
 
             val fullText = callGrokApiStreaming(listOf(systemMsg, userMsg), onChunk)
@@ -283,13 +268,20 @@ class AiAnalysisManager {
 
     /**
      * Tạo bài tập thể dục theo yêu cầu của người dùng (streaming).
-     * Không dùng chat history — mỗi lần là một prompt riêng.
+     * Phân tích chỉ số cơ thể, trình độ thể lực, lịch tập tuần và lịch sử buổi tập gần đây.
      */
     suspend fun generateWorkoutStreaming(
         userRequest: String,
         userName: String = "",
         userAge: Int = 0,
         userGoal: String = "",
+        scaleData: ScaleData? = null,
+        gender: String = "",
+        height: Int = 0,
+        completedSessions: Int = 0,
+        currentWeekWorkoutsText: String = "",
+        recentSessions: List<com.example.fitlocket.data.model.WorkoutSession> = emptyList(),
+        recentSessionsText: String = "",
         onChunk: (String) -> Unit,
         onComplete: (String) -> Unit,
         onError: (String) -> Unit
@@ -298,12 +290,53 @@ class AiAnalysisManager {
             val systemPrompt = buildString {
                 appendLine("Bạn là Huấn luyện viên cá nhân (PT) chuyên nghiệp, tên FitBot.")
                 appendLine("Tạo bài tập thể dục CHI TIẾT, CỤ THỂ dựa trên yêu cầu của người dùng.")
+                appendLine()
+                appendLine("THÔNG TIN HỒ SƠ NGƯỜI TẬP:")
                 if (userName.isNotEmpty()) {
-                    appendLine("Người tập: $userName${if (userAge > 0) ", $userAge tuổi" else ""}")
+                    appendLine("- Tên người tập: $userName${if (userAge > 0) ", $userAge tuổi" else ""}")
+                }
+                if (gender.isNotBlank()) {
+                    appendLine("- Giới tính: $gender")
+                }
+                if (height > 0.0) {
+                    appendLine("- Chiều cao: $height cm")
                 }
                 if (userGoal.isNotEmpty()) {
-                    appendLine("Mục tiêu: $userGoal")
+                    appendLine("- Mục tiêu: $userGoal")
                 }
+                val level = inferFitnessLevel(completedSessions)
+                appendLine("- Trình độ thể lực: $level (Số buổi đã hoàn thành: $completedSessions)")
+
+                if (scaleData != null) {
+                    appendLine()
+                    appendLine("CHỈ SỐ THỂ TRẠNG / CÂN NẶNG:")
+                    appendLine("- Cân nặng: ${scaleData.weight} kg")
+                    appendLine("- BMI: ${scaleData.bmi}")
+                    appendLine("- Tỷ lệ mỡ: ${scaleData.fatPercentage}%")
+                    appendLine("- Lượng cơ: ${scaleData.musclePercentage}%")
+                    appendLine("- BMR (chuyển hóa cơ bản): ${scaleData.bmr} kcal")
+                }
+
+                if (currentWeekWorkoutsText.isNotBlank()) {
+                    appendLine()
+                    appendLine("LỊCH TẬP TUẦN NÀY ĐÃ LÊN PLAN:")
+                    appendLine(currentWeekWorkoutsText)
+                }
+
+                val recentText = if (recentSessionsText.isNotBlank()) {
+                    recentSessionsText
+                } else if (recentSessions.isNotEmpty()) {
+                    recentSessions.joinToString("\n") { session ->
+                        "- ${session.title}: ${session.completedExercises}/${session.totalExercises} động tác, thời gian ${session.durationSeconds}s, +${session.xpEarned} XP"
+                    }
+                } else ""
+
+                if (recentText.isNotBlank()) {
+                    appendLine()
+                    appendLine("LỊCH SỬ CÁC BUỔI TẬP GẦN ĐÂY:")
+                    appendLine(recentText)
+                }
+
                 appendLine()
                 appendLine("YÊU CẦU ĐỊNH DẠNG:")
                 appendLine("Trả lời bằng tiếng Việt, trình bày RÕ RÀNG với cấu trúc sau:")
@@ -417,24 +450,12 @@ class AiAnalysisManager {
             // Nếu chatMessages rỗng (chat tự do không qua phân tích), thêm system prompt
             if (chatMessages.isEmpty()) {
                 val systemPrompt = buildString {
-                    appendLine("Bạn là FitBot - Chuyên gia dinh dưỡng và Huấn luyện viên cá nhân chuyên nghiệp.")
-                    appendLine("Hãy trả lời các câu hỏi bằng tiếng Việt, ngắn gọn, chuyên nghiệp và tập trung TRỰC TIẾP vào câu hỏi cụ thể của người dùng.")
-                    appendLine("KHÔNG chia câu trả lời thành 3 phần (Đánh giá, Dinh dưỡng, Bài tập) để tránh dư thừa thông tin.")
-                    if (currentWorkoutsText.isNotBlank()) {
-                        appendLine()
-                        appendLine("LỊCH TẬP HIỆN TẠI CỦA NGƯỜI DÙNG:")
-                        appendLine(currentWorkoutsText)
-                    }
-                    appendLine()
-                    appendLine("KHẢ NĂNG ĐẶC BIỆT — Đề xuất bài tập có cấu trúc:")
-                    appendLine("Nếu người dùng yêu cầu chỉnh sửa hoặc đề xuất bài tập mới, hãy phân tích thể trạng và đưa ra danh sách bài tập cụ thể.")
-                    appendLine("KHI ĐÓ, ở cuối phản hồi, hãy đính kèm khối JSON hành động với định dạng:")
-                    appendLine("{\"action\":\"suggest_workout\",\"exercises\":[{\"name\":\"Tên bài tập\",\"sets\":3,\"reps\":12,\"durationSeconds\":null,\"restSeconds\":60,\"notes\":\"Hướng dẫn\",\"emoji\":\"💪\",\"muscleGroupEmoji\":\"🏋️\"}]}")
-                    appendLine("- Chỉ đính kèm JSON khi người dùng yêu cầu cụ thể về bài tập")
-                    appendLine("- JSON phải luôn ở cuối phản hồi, trên một dòng riêng")
-                    appendLine("- reps=null nếu tính theo giây, durationSeconds=null nếu tính theo lần")
-                    appendLine("- QUY TẮC NGÀY NGHỈ (REST DAY): Nếu ngày hiện tại (Hôm nay) là 'Ngày nghỉ phục hồi' (trong lịch tập gửi kèm), hãy giải thích thân thiện rằng hôm nay là ngày nghỉ của họ, khuyên họ nên dành thời gian nghỉ ngơi để cơ thể phục hồi, và KHÔNG đề xuất bài tập mới hay đính kèm JSON \"suggest_workout\", trừ khi họ chủ động yêu cầu đổi ngày nghỉ thành ngày tập.")
-                    appendLine("- QUY TẮC PHÒNG TRÁNH QUÁ TẢI CƠ (OVERTRAINING & RECOVERY): Nếu người dùng yêu cầu tập cùng một nhóm cơ (ví dụ: tay, ngực, chân, v.v.) liên tiếp 2 ngày (dựa trên lịch tập ngày hôm qua trong danh sách lịch tập gửi kèm và yêu cầu của họ hôm nay), hãy giải thích chuyên nghiệp rằng nhóm cơ này cần 24-48 tiếng để phục hồi, khuyên họ nên chuyển sang tập nhóm cơ khác hôm nay (ví dụ: lưng, bụng, chân hoặc cardio) để tối ưu hiệu quả và tránh chấn thương. KHÔNG tự động lên lịch bài tập đó trừ khi họ giải thích lý do hoặc nhất quyết yêu cầu tập.")
+                    appendLine("Bạn là MasterChef AI - Siêu đầu bếp kiêm Chuyên gia dinh dưỡng.")
+                    appendLine("Hãy trả lời bằng tiếng Việt, thân thiện và đầy cảm hứng nấu nướng.")
+                    appendLine("Người dùng sẽ cung cấp danh sách nguyên liệu và số lượng.")
+                    appendLine("1. Ước tính calo/dinh dưỡng và so sánh với mục tiêu sức khỏe của họ (dựa trên các chỉ số bạn đã biết ở đầu cuộc trò chuyện).")
+                    appendLine("2. Đưa ra cảnh báo nếu không lành mạnh hoặc thừa calo.")
+                    appendLine("3. Gợi ý công thức nấu ăn ngon, sáng tạo từ các nguyên liệu đó.")
                 }
                 val systemMsg = JSONObject().apply {
                     put("role", "system")
@@ -511,7 +532,12 @@ class AiAnalysisManager {
 
             val responseCode = connection.responseCode
             if (responseCode !in 200..299) {
-                val errorText = BufferedReader(InputStreamReader(connection.errorStream)).use { it.readText() }
+                val errorStream = connection.errorStream ?: connection.inputStream
+                val errorText = if (errorStream != null) {
+                    BufferedReader(InputStreamReader(errorStream)).use { it.readText() }
+                } else {
+                    "HTTP $responseCode"
+                }
                 val errorMsg = try {
                     JSONObject(errorText).optJSONObject("error")?.optString("message") ?: errorText
                 } catch (_: Exception) { errorText }

@@ -230,20 +230,7 @@ fun GameTourOverlay(
             }
         }
 
-        // ══════ 2. Top-right skip button ══════
-        TextButton(
-            onClick = onSkip,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(8.dp)
-        ) {
-            Text(
-                "✕ Bỏ qua",
-                color = Color.White.copy(alpha = 0.7f),
-                fontSize = 13.sp
-            )
-        }
+
 
         // ══════ 3. Bottom guide card ══════
         Box(
@@ -256,7 +243,8 @@ fun GameTourOverlay(
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 96.dp) // Tránh nav bar
+                    .navigationBarsPadding()
+                    .padding(bottom = 24.dp)
                     .graphicsLayer {
                         scaleX = enterScale.value
                         scaleY = enterScale.value
@@ -386,7 +374,28 @@ fun GameTourOverlay(
 
                         Spacer(Modifier.height(18.dp))
 
-                        // ─── Action Buttons ───
+                        // ─── Action Button (if present) ───
+                        if (stepData.actionLabel != null && stepData.action != null) {
+                            Button(
+                                onClick = {
+                                    stepData.action()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    stepData.actionLabel,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
+
+                        // ─── Navigation Buttons ───
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth(),
@@ -406,24 +415,6 @@ fun GameTourOverlay(
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                                 ) {
                                     Text("← Quay lại", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
-                                }
-                            }
-
-                            if (stepData.actionLabel != null && stepData.action != null) {
-                                Button(
-                                    onClick = {
-                                        stepData.action()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        stepData.actionLabel,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp
-                                    )
                                 }
                             }
 

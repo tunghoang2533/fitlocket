@@ -6,8 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.fitlocket.data.database.AppDatabase
 import com.example.fitlocket.data.model.CalorieEntry
 import com.example.fitlocket.data.model.MealPreset
+import com.example.fitlocket.data.model.Recipe
 import com.example.fitlocket.data.model.WeightMetric
+import com.example.fitlocket.data.repository.FirestoreRepository
 import com.example.fitlocket.data.repository.FitRepository
+import com.example.fitlocket.utils.PortionScaler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -30,6 +33,7 @@ data class CalorieUiState(
 
 class CalorieViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: FitRepository
+    private val firestoreRepo = FirestoreRepository()
 
     private val _uiState = MutableStateFlow(CalorieUiState())
     val uiState: StateFlow<CalorieUiState> = _uiState.asStateFlow()
@@ -50,13 +54,13 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
 
             // Đọc mục tiêu calo từ User entity
             val user = withContext(Dispatchers.IO) {
-                repository.getUserById(userId).first()
+                repository.getUserById(userId).firstOrNull()
             }
             val goalCalories = user?.dailyCalorieGoal ?: 2200
 
             // Đọc BMR gần nhất từ WeightMetric
             val latestBmr = withContext(Dispatchers.IO) {
-                val allMetrics = repository.getWeightMetricsByUserId(userId).first()
+                val allMetrics = repository.getWeightMetricsByUserId(userId).firstOrNull() ?: emptyList()
                 allMetrics.firstOrNull { it.bmr > 0 }?.bmr
             }
 
@@ -64,6 +68,7 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
             val (startOfDay, endOfDay) = getTodayRange()
             repository.getCalorieEntriesForDay(userId, startOfDay, endOfDay).collect { entries ->
                 val totalIn = entries.sumOf { it.amountCalories }
+                val progress = if (goalCalories > 0) (totalIn.toFloat() / goalCalories) else 0f
                 _uiState.value = _uiState.value.copy(
                     todayCaloriesIn = totalIn,
                     todayCaloriesBurned = stepsCalories,
@@ -71,7 +76,7 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
                     todayEntries = entries,
                     latestBmr = latestBmr,
                     isGoalReached = totalIn >= goalCalories,
-                    progressPercent = (totalIn.toFloat() / goalCalories).coerceIn(0f, 1f),
+                    progressPercent = progress.let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0f, 1f) },
                     isLoading = false
                 )
             }
@@ -105,6 +110,8 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
             withContext(Dispatchers.IO) {
                 repository.insertMealPreset(preset)
             }
+            // Push lên Firestore
+            try { firestoreRepo.pushMealPreset(preset) } catch (e: Exception) { android.util.Log.e("CalorieVM", "pushMealPreset failed", e) }
         }
     }
 
@@ -121,6 +128,7 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
     fun deleteMealPreset(preset: MealPreset) {
         viewModelScope.launch {
             repository.deleteMealPreset(preset)
+            try { firestoreRepo.deleteMealPreset(preset) } catch (e: Exception) { android.util.Log.e("CalorieVM", "deleteMealPreset failed", e) }
         }
     }
 
@@ -129,36 +137,50 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
         addCalorieEntry(preset.calories, preset.name, preset.mealType)
     }
 
-    /** Tải dữ liệu 7 ngày gần nhất cho biểu đồ. */
+    /** Tải dữ liệu 7 ngày gần nhất cho biểu đồ — single batch query thay vì 7 sequential queries. */
     fun loadWeeklyData(userId: Int) {
         if (userId <= 0) return
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             val cal = Calendar.getInstance()
+
+            // Tính start của 7 ngày trước
+            cal.add(Calendar.DAY_OF_YEAR, -6)
+            cal.set(Calendar.HOUR_OF_DAY, 0)
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            val weekStart = cal.timeInMillis
+
+            // Fetch tất cả entries trong 7 ngày bằng 1 query
+            val allEntries = withContext(Dispatchers.IO) {
+                repository.getCalorieEntriesInRange(userId, weekStart, now + 1)
+            }
+
+            // Group by ngày
             val weeklyMap = mutableMapOf<String, Int>()
-
+            val todayCal = Calendar.getInstance()
             for (i in 6 downTo 0) {
-                cal.timeInMillis = now
-                cal.add(Calendar.DAY_OF_YEAR, -i)
-                cal.set(Calendar.HOUR_OF_DAY, 0)
-                cal.set(Calendar.MINUTE, 0)
-                cal.set(Calendar.SECOND, 0)
-                cal.set(Calendar.MILLISECOND, 0)
-                val startDay = cal.timeInMillis
-                cal.add(Calendar.DAY_OF_YEAR, 1)
-                val endDay = cal.timeInMillis
+                todayCal.timeInMillis = now
+                todayCal.add(Calendar.DAY_OF_YEAR, -i)
+                todayCal.set(Calendar.HOUR_OF_DAY, 0)
+                todayCal.set(Calendar.MINUTE, 0)
+                todayCal.set(Calendar.SECOND, 0)
+                todayCal.set(Calendar.MILLISECOND, 0)
+                val startDay = todayCal.timeInMillis
+                todayCal.add(Calendar.DAY_OF_YEAR, 1)
+                val endDay = todayCal.timeInMillis
 
-                val total = withContext(Dispatchers.IO) {
-                    repository.getTotalCaloriesForDay(userId, startDay, endDay)
-                }
+                val dayTotal = allEntries
+                    .filter { it.timestamp >= startDay && it.timestamp < endDay }
+                    .sumOf { it.amountCalories }
 
                 val dayLabel = when (i) {
                     0 -> "Hôm nay"
                     1 -> "Hôm qua"
                     else -> {
                         val dayCal = Calendar.getInstance().apply { timeInMillis = startDay }
-                        val dayOfWeek = dayCal.get(Calendar.DAY_OF_WEEK)
-                        when (dayOfWeek) {
+                        when (dayCal.get(Calendar.DAY_OF_WEEK)) {
                             Calendar.MONDAY -> "T2"
                             Calendar.TUESDAY -> "T3"
                             Calendar.WEDNESDAY -> "T4"
@@ -170,7 +192,7 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                 }
-                weeklyMap[dayLabel] = total
+                weeklyMap[dayLabel] = dayTotal
             }
 
             _uiState.value = _uiState.value.copy(weeklyData = weeklyMap)
@@ -190,7 +212,18 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
             withContext(Dispatchers.IO) {
                 repository.insertCalorieEntry(entry)
             }
+            // Push lên Firestore
+            try { firestoreRepo.pushCalorieEntry(entry) } catch (e: Exception) { android.util.Log.e("CalorieVM", "pushCalorieEntry failed", e) }
         }
+    }
+
+    /** Thêm một món ăn đã được tính tỉ lệ portion calo. */
+    fun addScaledRecipeEntry(recipe: Recipe, targetCalories: Double, mealType: String = "LUNCH") {
+        if (currentUserId <= 0 || targetCalories <= 0 || recipe.baseCalories <= 0) return
+        val scaledRecipe = PortionScaler.scaleRecipe(recipe, targetCalories)
+        val totalCalInt = scaledRecipe.baseCalories.toInt()
+        val desc = "${scaledRecipe.name} (${totalCalInt} kcal)"
+        addCalorieEntry(totalCalInt, desc, mealType)
     }
 
     /** Cập nhật một entry calo (sửa mô tả, calo, loại bữa ăn). */
@@ -199,6 +232,7 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
             withContext(Dispatchers.IO) {
                 repository.updateCalorieEntry(entry)
             }
+            try { firestoreRepo.pushCalorieEntry(entry) } catch (e: Exception) { android.util.Log.e("CalorieVM", "pushCalorieEntry (update) failed", e) }
         }
     }
 
@@ -206,16 +240,18 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
     fun deleteEntry(entry: CalorieEntry) {
         viewModelScope.launch {
             repository.deleteCalorieEntry(entry)
+            try { firestoreRepo.deleteCalorieEntry(entry) } catch (e: Exception) { android.util.Log.e("CalorieVM", "deleteCalorieEntry failed", e) }
         }
     }
 
     /** Cập nhật mục tiêu calo hàng ngày. */
     fun setDailyGoal(goalCalories: Int) {
         val total = _uiState.value.todayCaloriesIn
+        val progress = if (goalCalories > 0) (total.toFloat() / goalCalories) else 0f
         _uiState.value = _uiState.value.copy(
             dailyGoal = goalCalories,
             isGoalReached = total >= goalCalories,
-            progressPercent = (total.toFloat() / goalCalories).coerceIn(0f, 1f)
+            progressPercent = progress.let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0f, 1f) }
         )
         if (currentUserId > 0) {
             viewModelScope.launch {
@@ -272,7 +308,7 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** Tải tóm tắt 7 ngày (từ dayEnd lùi về 7 ngày). */
+    /** Tải tóm tắt 7 ngày (từ dayEnd lùi về 7 ngày) — single batch query. */
     fun loadHistoryForWeek(userId: Int, endOfWeek: Long) {
         if (userId <= 0) return
         viewModelScope.launch {
@@ -284,30 +320,39 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
             val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
             val diffToMonday = (dayOfWeek - Calendar.MONDAY + 7) % 7
             cal.add(Calendar.DAY_OF_YEAR, -diffToMonday)
+            cal.set(Calendar.HOUR_OF_DAY, 0)
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            val weekStart = cal.timeInMillis
 
+            // Tính weekEnd = weekStart + 7 ngày
+            val endCal = Calendar.getInstance().apply { timeInMillis = weekStart }
+            endCal.add(Calendar.DAY_OF_YEAR, 7)
+            val weekEnd = endCal.timeInMillis
+
+            // Single query for entire week
+            val allEntries = withContext(Dispatchers.IO) {
+                repository.getCalorieEntriesInRange(userId, weekStart, weekEnd)
+            }
+
+            val iterCal = Calendar.getInstance().apply { timeInMillis = weekStart }
             for (i in 0..6) {
-                cal.set(Calendar.HOUR_OF_DAY, 0)
-                cal.set(Calendar.MINUTE, 0)
-                cal.set(Calendar.SECOND, 0)
-                cal.set(Calendar.MILLISECOND, 0)
-                val startDay = cal.timeInMillis
-                cal.add(Calendar.DAY_OF_YEAR, 1)
-                val endDay = cal.timeInMillis
+                iterCal.set(Calendar.HOUR_OF_DAY, 0)
+                iterCal.set(Calendar.MINUTE, 0)
+                iterCal.set(Calendar.SECOND, 0)
+                iterCal.set(Calendar.MILLISECOND, 0)
+                val startDay = iterCal.timeInMillis
+                iterCal.add(Calendar.DAY_OF_YEAR, 1)
+                val endDay = iterCal.timeInMillis
 
                 val dayNames = listOf("CN", "T2", "T3", "T4", "T5", "T6", "T7")
                 val dow = Calendar.getInstance().apply { timeInMillis = startDay }.get(Calendar.DAY_OF_WEEK)
                 val dayLabel = "${dayNames.getOrElse(dow - 1) { "?" }}, ${SimpleDateFormat("dd/MM", Locale.getDefault()).format(Date(startDay))}"
 
-                // Lấy entries cho ngày
-                val entries = withContext(Dispatchers.IO) {
-                    repository.getCalorieEntriesForDay(userId, startDay, endDay).first()
-                }
+                val entries = allEntries.filter { it.timestamp >= startDay && it.timestamp < endDay }
                 val total = entries.sumOf { it.amountCalories }
                 summaries.add(DailySummary(dateLabel = dayLabel, timestamp = startDay, totalCalories = total, entries = entries))
-
-                // Reset calendar về lại startDay để vòng sau tiếp tục
-                cal.timeInMillis = startDay
-                cal.add(Calendar.DAY_OF_YEAR, 1)
             }
 
             val grandTotal = summaries.sumOf { it.totalCalories }
@@ -322,7 +367,7 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** Tải tóm tắt cho một tháng. monthOffset = 0 (tháng này), -1 (tháng trước), etc. */
+    /** Tải tóm tắt cho một tháng — single batch query thay vì 31 sequential queries. */
     fun loadHistoryForMonth(userId: Int, monthOffset: Int = 0) {
         if (userId <= 0) return
         viewModelScope.launch {
@@ -340,6 +385,11 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
             cal.add(Calendar.MONTH, 1)
             val monthEnd = cal.timeInMillis
 
+            // Single query for entire month
+            val allEntries = withContext(Dispatchers.IO) {
+                repository.getCalorieEntriesInRange(userId, monthStart, monthEnd)
+            }
+
             val summaries = mutableListOf<DailySummary>()
             val tempCal = Calendar.getInstance().apply { timeInMillis = monthStart }
 
@@ -349,12 +399,11 @@ class CalorieViewModel(application: Application) : AndroidViewModel(application)
                 val endDay = tempCal.timeInMillis
 
                 val dayNames = listOf("CN", "T2", "T3", "T4", "T5", "T6", "T7")
-                val dow = tempCal.get(Calendar.DAY_OF_WEEK)
+                val dow = Calendar.getInstance().apply { timeInMillis = startDay }.get(Calendar.DAY_OF_WEEK)
                 val dayLabel = "${dayNames.getOrElse(dow - 1) { "?" }}, ${SimpleDateFormat("dd/MM", Locale.getDefault()).format(Date(startDay))}"
 
-                val entries = withContext(Dispatchers.IO) {
-                    repository.getCalorieEntriesForDay(userId, startDay, endDay).first()
-                }
+                // Filter in-memory instead of querying DB again
+                val entries = allEntries.filter { it.timestamp >= startDay && it.timestamp < endDay }
                 val total = entries.sumOf { it.amountCalories }
                 summaries.add(DailySummary(dateLabel = dayLabel, timestamp = startDay, totalCalories = total, entries = entries))
             }

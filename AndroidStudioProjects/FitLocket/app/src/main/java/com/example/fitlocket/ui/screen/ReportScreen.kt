@@ -33,6 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.fitlocket.ui.components.SkeletonBlock
+import com.example.fitlocket.ui.components.SkeletonCard
+import com.example.fitlocket.ui.components.SkeletonWeightCard
 import com.example.fitlocket.ui.viewmodel.ReportViewModel
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -54,7 +57,12 @@ fun ReportScreen(
     var showExportMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -92,22 +100,21 @@ fun ReportScreen(
             )
 
             if (report.isLoading) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        Text(
-                            text = "Đang tạo báo cáo...",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 14.sp
-                        )
+                    SkeletonBlock(height = 48.dp, cornerRadius = 12.dp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SkeletonCard(modifier = Modifier.weight(1f), height = 80.dp)
+                        SkeletonCard(modifier = Modifier.weight(1f), height = 80.dp)
+                        SkeletonCard(modifier = Modifier.weight(1f), height = 80.dp)
                     }
+                    SkeletonWeightCard()
+                    SkeletonCard()
+                    SkeletonCard()
                 }
             } else {
                 Column(
@@ -461,15 +468,18 @@ private fun WorkoutStatCircle(icon: String, value: String, label: String, color:
 @Composable
 private fun WaterStepsSection(report: com.example.fitlocket.ui.viewmodel.MonthlyReportData) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val waterGoal = report.user?.dailyWaterGoalMl ?: 2000
-        val stepGoal = report.user?.dailyStepGoal ?: 10000
-        WaterStatsCard("💧", if (report.totalWaterMl > 1000) "${report.totalWaterMl / 1000}L" else "${report.totalWaterMl}ml", "Tổng nước", "TB ${report.avgDailyWaterMl}ml/ngày", Color(0xFF2196F3), (report.avgDailyWaterMl.toFloat() / waterGoal).coerceIn(0f, 1f), modifier = Modifier.weight(1f))
-        WaterStatsCard("🚶", if (report.totalSteps > 1000) "${report.totalSteps / 1000}K" else "${report.totalSteps}", "Tổng bước", "TB ${report.avgDailySteps}/ngày", Color(0xFF4CAF50), (report.avgDailySteps.toFloat() / stepGoal).coerceIn(0f, 1f), modifier = Modifier.weight(1f))
+        val waterGoal = (report.user?.dailyWaterGoalMl ?: 2000).coerceAtLeast(1)
+        val stepGoal = (report.user?.dailyStepGoal ?: 10000).coerceAtLeast(1)
+        val waterProg = (report.avgDailyWaterMl.toFloat() / waterGoal).let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0f, 1f) }
+        val stepProg = (report.avgDailySteps.toFloat() / stepGoal).let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0f, 1f) }
+        WaterStatsCard("💧", if (report.totalWaterMl > 1000) "${report.totalWaterMl / 1000}L" else "${report.totalWaterMl}ml", "Tổng nước", "TB ${report.avgDailyWaterMl}ml/ngày", Color(0xFF2196F3), waterProg, modifier = Modifier.weight(1f))
+        WaterStatsCard("🚶", if (report.totalSteps > 1000) "${report.totalSteps / 1000}K" else "${report.totalSteps}", "Tổng bước", "TB ${report.avgDailySteps}/ngày", Color(0xFF4CAF50), stepProg, modifier = Modifier.weight(1f))
     }
 }
 
 @Composable
 private fun WaterStatsCard(icon: String, value: String, title: String, subtitle: String, color: Color, progress: Float, modifier: Modifier = Modifier) {
+    val safeProgress = progress.let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0f, 1f) }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp), modifier = modifier) {
         Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(48.dp).clip(CircleShape).background(color.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) { Text(icon, fontSize = 24.sp) }
@@ -478,7 +488,7 @@ private fun WaterStatsCard(icon: String, value: String, title: String, subtitle:
             Text(title, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
             Spacer(Modifier.height(4.dp))
             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(color.copy(alpha = 0.15f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progress).clip(RoundedCornerShape(3.dp)).background(color))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(safeProgress).clip(RoundedCornerShape(3.dp)).background(color))
             }
             Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
         }
@@ -503,7 +513,7 @@ private fun StepsMonthlyChart(report: com.example.fitlocket.ui.viewmodel.Monthly
             val maxSteps = sortedDays.maxOfOrNull { report.dailySteps[it] ?: 0L }?.toFloat()?.coerceAtLeast(1f) ?: 1f
             sortedDays.take(31).forEach { date ->
                 val steps = report.dailySteps[date] ?: 0L
-                val fraction = (steps.toFloat() / maxSteps).coerceIn(0.05f, 1f)
+                val fraction = (steps.toFloat() / maxSteps).let { if (it.isNaN() || it.isInfinite()) 0f else it.coerceIn(0.05f, 1f) }
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(date.format(DateTimeFormatter.ofPattern("dd")), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, modifier = Modifier.width(24.dp))
                     Box(Modifier.weight(1f).height(16.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
